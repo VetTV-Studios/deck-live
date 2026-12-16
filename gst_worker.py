@@ -1,20 +1,41 @@
 #!/usr/bin/env python3
 """Runs a GStreamer pipeline with the *system* python3 + PyGObject and prints JSON lines:
 {"stats": {...}} every 2 s, {"level": dB}, {"eos": true}, {"error": "..."}.
-Input (stdin, JSON): {"pipeline": str, "duration": seconds|null}. Pipeline is read from stdin so the
-stream key never appears in argv / ps."""
-import json, signal, sys, time
+Input (stdin, newline-delimited JSON):
+  Line 1: {"pipeline": str, "duration": seconds|null, "paused": bool, "mic_muted": bool}
+  Subsequent lines (optional live controls):
+    {"cmd": "set_mic_mute", "muted": bool}
+    {"cmd": "set_paused", "paused": bool}
+    {"cmd": "set_game_vol", "vol": 0..100}
+    {"cmd": "set_mic_gain", "gain": 0..100}
+Pipeline is read from stdin so the stream key never appears in argv / ps."""
+import json, os, signal, sys, time
 import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst, GLib
 
 Gst.init(None)
-cfg = json.loads(sys.stdin.read())
+
+_fd = sys.stdin.fileno()
+_raw = bytearray()
+while b"\n" not in _raw:
+    _chunk = os.read(_fd, 4096)
+    if not _chunk:
+        break
+    _raw.extend(_chunk)
+if b"\n" in _raw:
+    _first, _rest = _raw.split(b"\n", 1)
+else:
+    _first, _rest = bytes(_raw), b""
+
+cfg = json.loads(_first.decode())
 pipe = Gst.parse_launch(cfg["pipeline"])
 loop = GLib.MainLoop()
-st = {"cap_overruns": 0, "src": 0, "first_pts": None, "last_pts": None, "vframes": 0, "aframes": 0, "bytes": 0, "q_overruns": 0, "last_v": None, "max_gap": 0.0,
-      "lag_ms": None, "t0": time.monotonic()}
+st = {"cap_overruns": 0, "src": 0, "first_pts": None, "last_pts": None, "vframes": 0, "aframes": 0, "bytes": 0,
+      "q_overruns": 0, "last_v": None, "max_gap": 0.0, "lag_ms": None, "t0": time.monotonic()}
 win = {"vframes": 0, "bytes": 0, "max_gap": 0.0, "t": time.monotonic()}
+ctrl = {"paused": bool(cfg.get("paused", False)), "mic_muted": bool(cfg.get("mic_muted", False))}
+_stdin_buf = [_rest.decode(errors="replace")]
 rc = [0]
 eos_sent = [False]
 
@@ -22,6 +43,75 @@ eos_sent = [False]
 def out(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+
+def _apply_audio():
+    gvol = pipe.get_by_name("gamevol")
+    if gvol:
+        gvol.set_property("mute", ctrl["paused"])
+    mvol = pipe.get_by_name("micvol")
+    if mvol:
+        mvol.set_property("mute", ctrl["paused"] or ctrl["mic_muted"])
+
+
+def _apply_video():
+    vbal = pipe.get_by_name("vbal")
+    if vbal:
+        vbal.set_property("brightness", -1.0 if ctrl["paused"] else 0.0)
+        vbal.set_property("contrast", 0.0 if ctrl["paused"] else 1.0)
+
+
+def _handle_cmd(cmd):
+    if not isinstance(cmd, dict):
+        return
+    kind = cmd.get("cmd")
+    if kind == "set_mic_mute":
+        ctrl["mic_muted"] = bool(cmd.get("muted"))
+        _apply_audio()
+    elif kind == "set_paused":
+        ctrl["paused"] = bool(cmd.get("paused"))
+        _apply_video()
+        _apply_audio()
+    elif kind == "set_game_vol":
+        gvol = pipe.get_by_name("gamevol")
+        if gvol:
+            vol = max(0, min(100, int(cmd.get("vol", 100)))) / 100.0
+            gvol.set_property("volume", vol)
+    elif kind == "set_mic_gain":
+        mvol = pipe.get_by_name("micvol")
+        if mvol:
+            gain = max(0, min(100, int(cmd.get("gain", 50)))) / 50.0
+            mvol.set_property("volume", gain)
+
+
+def _drain_stdin_buf():
+    while "\n" in _stdin_buf[0]:
+        line, _stdin_buf[0] = _stdin_buf[0].split("\n", 1)
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            _handle_cmd(json.loads(line))
+        except Exception:
+            pass
+    return False
+
+
+def on_stdin(fd, cond):
+    if cond & GLib.IOCondition.IN:
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        if not chunk:
+            return False
+        _stdin_buf[0] += chunk.decode(errors="replace")
+        _drain_stdin_buf()
+    if cond & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
+        return False
+    return True
 
 
 def on_video(pad, info):
@@ -164,6 +254,17 @@ GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, send_eos)
 GLib.timeout_add_seconds(2, report)
 if cfg.get("duration"):
     GLib.timeout_add(int(cfg["duration"] * 1000), lambda: send_eos() and False)
+else:
+    try:
+        os.set_blocking(_fd, False)
+        GLib.io_add_watch(_fd, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, on_stdin)
+    except OSError:
+        pass
+    if _stdin_buf[0]:
+        GLib.idle_add(_drain_stdin_buf)
+
+_apply_video()
+_apply_audio()
 if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
     out({"error": "Pipeline failed to start"})
     sys.exit(1)

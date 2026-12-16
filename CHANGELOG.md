@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.1.0 — 2026-12-16
+- **Live Mic Mute & Privacy Stream Pause** (closes [#8](https://github.com/VetTV-Studios/deck-live/issues/8)):
+  - Mute/unmute your microphone live mid-stream without interrupting the broadcast.
+  - Pause/resume your stream with **Privacy Blackout** (blacks out video via `videobalance` in zero-copy passthrough when unpaused, and mutes both game and mic audio while keeping the YouTube/Twitch RTMP connection alive with zero A/V drift).
+  - Adjust **Game Volume** and **Mic Gain** live while streaming in PyGObject worker mode.
+  - Mute and pause states persist safely across automatic reconnects and reset cleanly when stopping.
+- **Modernized Quick Access UI**:
+  - Redesigned broadcast status card with color-coded live/paused/reconnecting/offline pills, monospace uptime counter, platform/bitrate/mic badges, and a 3-tile live health telemetry bar (`FPS`, `KBPS`, `DROP`).
+  - Always-reachable Go Live / Stop, Pause Stream, and Mute Mic controls at the top of the panel.
+  - Clean 4-tab layout (**Audio**, **Help**, **Setup**, **Diag**) so controller users never have to scroll past 8 Game Help results to reach audio, key setup, or diagnostics.
+  - Added **Clear Saved Key** button on the Setup tab and dynamic plugin version display read from `plugin.json`.
+- **Game Help Improvements & Fixes**:
+  - Decodes HTML entities (`&amp;`, `&#39;`, `&quot;`) in YouTube Data API v3 video titles and channel names.
+  - Added **Detect Running Game** button, rounded thumbnails with duration overlay pills, daily API quota progress bar, and one-click **Clear Cache** with saved entry count.
+  - Replaced deprecated `datetime.utcfromtimestamp()` with timezone-aware `datetime.fromtimestamp(..., tz=timezone.utc)` for Python 3.12+ compatibility.
+- **Bug Fixes, Packaging & Security**:
+  - Fixed negative uptime flicker (`00:00:00` clamped at 0) and stale health telemetry persisting after stream stop.
+  - Updated `cross-spawn` to `7.1.2` (resolves Dependabot PR #9 / critical & high Windows command-injection advisories).
+  - Hardened `package.sh` to stage inside `mktemp -d` with `trap` cleanup instead of hardcoded `/tmp/pkg`.
+  - Refreshed store icon (`assets/icon.png`), launched GitHub Pages product site (`docs/`), and expanded automated unit & live GStreamer worker tests.
+
 ## 2.0.0 — 2026-10-25
 - **Game Help**: YouTube help videos for the running game in the Quick Access panel — topics (walkthrough, boss, achievements, handheld best settings, what to do next), custom search, locked-achievement guides, pinned channel (default VetTV Handheld), 7-day cache, API quota guard, yt-dlp no-key fallback, offline cache, and pre-fetch on game launch.
 - First search uses the game just detected (no dropped search from unflushed React state). Prefetch and panel searches share one cache lock so YouTube quota is spent once.

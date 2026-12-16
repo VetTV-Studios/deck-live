@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Deck Live | VetTV Studios</title>
+  <meta name="description" content="Deck Live privacy policy: local-only stream keys, zero telemetry, zero VetTV servers, and optional YouTube Game Help requests.">
+  <link rel="canonical" href="https://vettv-studios.github.io/deck-live/privacy/">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/icon32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="../">
+      <img src="../assets/icon128.png" alt="Deck Live icon" width="34" height="34">
+      <span>Deck Live<small>by VetTV Studios</small></span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="../#install">Install</a>
+      <a href="../#features">Features</a>
+      <a href="../#whats-new">v2.1.0</a>
+      <a href="./">Privacy</a>
+    </nav>
+    <div class="header-cta">
+      <a class="btn btn-sm" href="../">← Back to Deck Live</a>
+    </div>
+  </div>
+</header>
+
+<main class="section" style="border-top:none;padding-top:46px;">
+  <div class="wrap" style="max-width:780px;">
+    <span class="section-kicker">Privacy Policy</span>
+    <h1 style="font-size:clamp(1.9rem,3.5vw,2.6rem);">Zero tracking. Local-only credentials.</h1>
+    <p class="section-lead" style="margin-bottom:28px;">Last updated: December 16, 2026 · Applies to Deck Live v2.1.0 and later.</p>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h3>1. Data We Collect</h3>
+      <p><strong>None.</strong> Deck Live collects zero analytics, zero telemetry, zero crash reports, and zero personal information. VetTV Studios operates no backend servers for Deck Live.</p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h3>2. Stream Keys &amp; Optional YouTube API Keys</h3>
+      <p>Your YouTube/Twitch stream keys and optional YouTube Data API v3 key are stored strictly on your local handheld inside <code>~/homebrew/settings/Deck Live/settings.json</code> with owner-only file permissions (<code>0600</code>). Keys are redacted from plugin logs and error messages, and passed to the GStreamer worker via stdin rather than command-line arguments.</p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h3>3. Direct Third-Party Network Requests</h3>
+      <p>When you click <strong>Go Live</strong>, Deck Live streams audio and video directly from your handheld to the RTMP(S) ingest server of your chosen platform (YouTube or Twitch). When <strong>Game Help</strong> is enabled, Deck Live queries YouTube (either via the YouTube Data API v3 using your key or locally via <code>yt-dlp</code>) and caches results locally in SQLite for 7 days. If you opt in to downloading the pinned <code>yt-dlp</code> fallback, it downloads directly from the official GitHub release and verifies its SHA256 checksum before keeping it.</p>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h3>4. Removing Your Data</h3>
+      <p>You can clear saved stream keys, clear your YouTube API key, or purge the Game Help cache directly inside the Deck Live Quick Access panel. Running the uninstaller with <code>PURGE=1</code> deletes all local settings, keys, and logs.</p>
+    </div>
+
+    <p style="color:var(--muted);font-size:0.9rem;">
+      Questions or security reports? Open an issue on <a href="https://github.com/VetTV-Studios/deck-live/issues" target="_blank" rel="noopener">GitHub</a> or visit <a href="https://vettvstudios.com/privacy" target="_blank" rel="noopener">vettvstudios.com/privacy</a>.
+    </p>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <div><strong>Deck Live</strong> · VetTV Studios · BSD-3-Clause</div>
+    <div class="footer-links">
+      <a href="../">Home</a>
+      <a href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

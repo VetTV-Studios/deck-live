@@ -9,6 +9,7 @@ QUOTA_GUARD search calls per Pacific-time day and falls back automatically.
 Network/process work runs off the event loop (threads / niced subprocess) so streaming isn't affected.
 """
 import asyncio
+import html
 import contextlib
 import datetime as _dt
 import hashlib
@@ -76,7 +77,7 @@ def pt_day(now=None):
         from zoneinfo import ZoneInfo
         return _dt.datetime.fromtimestamp(now, ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
     except Exception:  # no tzdata in bundled Python: approximate with PST (UTC-8)
-        return _dt.datetime.utcfromtimestamp(now - 8 * 3600).strftime("%Y-%m-%d")
+        return _dt.datetime.fromtimestamp(now - 8 * 3600, tz=_dt.timezone.utc).strftime("%Y-%m-%d")
 
 
 def _iso_dur(s):
@@ -147,6 +148,16 @@ class GameHelp:
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO cache VALUES (?,?,?,?)", (k, time.time(), provider, json.dumps(data)))
 
+    def cache_count(self):
+        with self._db() as db:
+            row = db.execute("SELECT COUNT(*) FROM cache").fetchone()
+        return row[0] if row else 0
+
+    def clear_cache(self):
+        with self._db() as db:
+            db.execute("DELETE FROM cache")
+        return True
+
     def quota_used(self):
         with self._db() as db:
             row = db.execute("SELECT calls FROM quota WHERE day=?", (pt_day(),)).fetchone()
@@ -167,7 +178,7 @@ class GameHelp:
 
     # ---------- providers ----------
     def _http_json(self, url):
-        req = urllib.request.Request(url, headers={"User-Agent": "DeckLive-GameHelp/2.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "DeckLive-GameHelp/2.1"})
         try:
             with urllib.request.urlopen(req, timeout=8, context=_ssl_ctx()) as r:
                 return json.loads(r.read().decode())
@@ -189,8 +200,8 @@ class GameHelp:
         if channel_id:
             params["channelId"] = channel_id
         res = self._http_json(f"{API}/search?{urllib.parse.urlencode(params)}")
-        items = [{"id": it["id"]["videoId"], "title": it["snippet"]["title"],
-                  "channel": it["snippet"]["channelTitle"], "channel_id": it["snippet"]["channelId"]}
+        items = [{"id": it["id"]["videoId"], "title": html.unescape(it["snippet"]["title"]),
+                  "channel": html.unescape(it["snippet"]["channelTitle"]), "channel_id": it["snippet"]["channelId"]}
                  for it in res.get("items", []) if it.get("id", {}).get("videoId")]
         if items:  # videos.list: 1 unit (shared 10k bucket), up to 50 ids
             ids = ",".join(i["id"] for i in items)

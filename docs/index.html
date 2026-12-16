@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deck Live — Stream Game Mode to YouTube &amp; Twitch | VetTV Studios</title>
+  <meta name="description" content="Deck Live is a free, open-source Decky Loader plugin that live streams SteamOS, Bazzite, and CachyOS Game Mode directly to YouTube and Twitch with hardware VA-API H.264, live mic mute, privacy pause, and in-overlay Game Help guides.">
+  <link rel="canonical" href="https://vettv-studios.github.io/deck-live/">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/icon32.png">
+  <link rel="apple-touch-icon" href="./assets/icon128.png">
+  <meta name="theme-color" content="#070a0f">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Deck Live — Stream Game Mode to YouTube &amp; Twitch">
+  <meta property="og:description" content="Decky Loader plugin with hardware VA-API H.264, live mic mute, privacy stream pause, A/V sync, auto-reconnect, and in-panel YouTube Game Help.">
+  <meta property="og:url" content="https://vettv-studios.github.io/deck-live/">
+  <meta property="og:image" content="https://vettv-studios.github.io/deck-live/assets/og-card-1200x630.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Deck Live — Stream Game Mode to YouTube &amp; Twitch">
+  <meta name="twitter:description" content="Hardware H.264 streaming from Steam Deck &amp; Linux handheld Game Mode with live mic mute, privacy pause, and Game Help guides.">
+  <meta name="twitter:image" content="https://vettv-studios.github.io/deck-live/assets/og-card-1200x630.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Deck Live",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "SteamOS, Bazzite, CachyOS, Linux",
+    "softwareVersion": "2.1.0",
+    "license": "https://opensource.org/licenses/BSD-3-Clause",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "url": "https://vettv-studios.github.io/deck-live/",
+    "downloadUrl": "https://github.com/VetTV-Studios/deck-live/releases/latest/download/deck-live.zip",
+    "publisher": { "@type": "Organization", "name": "VetTV Studios", "url": "https://vettvstudios.com" }
+  }
+  </script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./">
+      <img src="./assets/icon128.png" alt="Deck Live icon" width="34" height="34">
+      <span>Deck Live<small>by VetTV Studios</small></span>
+    </a>
+    <nav class="nav" aria-label="Primary">
+      <a href="#install">Install</a>
+      <a href="#features">Features</a>
+      <a href="#pipeline">Pipeline</a>
+      <a href="#devices">Devices</a>
+      <a href="#whats-new">v2.1.0</a>
+      <a href="./privacy/">Privacy</a>
+    </nav>
+    <div class="header-cta">
+      <a class="btn btn-sm" href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary btn-sm" href="#install">Install v2.1.0</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow"><span class="eyebrow-dot"></span>v2.1.0 · Free Open-Source Decky Loader Plugin</div>
+        <h1>Go live straight from <span class="accent">Game Mode</span>. No desktop switch.</h1>
+        <p class="hero-lead">
+          Stream SteamOS, Bazzite, and CachyOS gameplay directly to <strong>YouTube</strong> or <strong>Twitch</strong> from the Quick Access menu — with hardware VA-API H.264, live mic mute, privacy stream pause, A/V sync, auto-reconnect, and in-overlay <strong>Game Help</strong> guides.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#install">Install on Handheld ↓</a>
+          <a class="btn" href="https://github.com/VetTV-Studios/deck-live/releases/latest" target="_blank" rel="noopener">Download v2.1.0 ZIP ↗</a>
+          <a class="btn" href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">View Source</a>
+        </div>
+        <div class="trust-strip">
+          <span>Zero stream-key leaks (mode 0600)</span>
+          <span>1080p60 &amp; 1200p60 VA-API</span>
+          <span>Live mic mute &amp; privacy pause</span>
+          <span>BSD-3-Clause open source</span>
+        </div>
+      </div>
+
+      <div class="decky-shell" aria-label="Interactive Decky Quick Access simulator">
+        <div class="decky-topbar">
+          <span class="decky-title">
+            <img src="./assets/icon32.png" alt="" width="22" height="22">
+            Deck Live · Quick Access
+          </span>
+          <span class="decky-hint">Interactive Demo</span>
+        </div>
+
+        <div class="sim-status-card" id="simCard" data-state="offline">
+          <div class="sim-status-top">
+            <span class="sim-pill" id="simPill"><i></i><span id="simStateText">OFFLINE</span></span>
+            <span class="sim-timer" id="simTimer">00:00:00</span>
+          </div>
+          <div class="sim-meta-chips">
+            <span class="sim-chip teal" id="simTargetChip">YouTube · 1080p60</span>
+            <span class="sim-chip" id="simRateChip">9000k CBR</span>
+            <span class="sim-chip teal" id="simMicChip">Mic On</span>
+          </div>
+          <div class="sim-telemetry" id="simTelemetry" hidden>
+            <div class="sim-metric"><span>FPS</span><strong id="simFps">60.0</strong></div>
+            <div class="sim-metric"><span>KBPS</span><strong class="teal" id="simKbps">8992</strong></div>
+            <div class="sim-metric"><span>DROP</span><strong class="ok">0</strong></div>
+          </div>
+        </div>
+
+        <button type="button" class="sim-btn go" id="simLiveBtn">● Go Live</button>
+
+        <div class="sim-btn-row" id="simLiveControls" hidden>
+          <button type="button" class="sim-btn" id="simPauseBtn">⏸ Privacy Pause</button>
+          <button type="button" class="sim-btn" id="simMuteBtn">🔇 Mute Mic</button>
+        </div>
+
+        <div class="sim-tabs" role="tablist">
+          <button type="button" class="sim-tab active" data-simtab="stream">Stream Setup</button>
+          <button type="button" class="sim-tab" data-simtab="help">Game Help</button>
+        </div>
+
+        <div class="sim-panel" id="simPanelStream">
+          <div class="sim-ctrl-row">
+            <span>Platform</span>
+            <div class="sim-pills" id="simPlatPills">
+              <button type="button" class="sim-pill-btn active" data-plat="youtube">YouTube</button>
+              <button type="button" class="sim-pill-btn" data-plat="twitch">Twitch</button>
+            </div>
+          </div>
+          <div class="sim-ctrl-row">
+            <span>Preset</span>
+            <div class="sim-pills" id="simPresetPills">
+              <button type="button" class="sim-pill-btn" data-preset="720p60">720p60</button>
+              <button type="button" class="sim-pill-btn active" data-preset="1080p60">1080p60</button>
+              <button type="button" class="sim-pill-btn" data-preset="1200p60">1200p60</button>
+            </div>
+          </div>
+          <div class="sim-ctrl-row">
+            <span>Encoder</span>
+            <code style="font-size:0.74rem;color:#43ecd0">vah264enc · VA-API CBR</code>
+          </div>
+        </div>
+
+        <div class="sim-panel" id="simPanelHelp" hidden>
+          <div class="sim-ctrl-row" style="margin-bottom:4px">
+            <strong>Hades II</strong>
+            <span style="font-size:0.7rem;color:#43ecd0">Cached · 7d</span>
+          </div>
+          <div class="sim-guide-card">
+            <div class="sim-thumb">14:22</div>
+            <div>
+              <div class="sim-guide-title"><span class="badge-pin">PINNED</span>Hades II Best Handheld 60 FPS Settings</div>
+              <div class="sim-guide-sub">VetTV Handheld · 42K views</div>
+            </div>
+          </div>
+          <div class="sim-guide-card">
+            <div class="sim-thumb">09:48</div>
+            <div>
+              <div class="sim-guide-title">Chronos Boss Guide — No-Hit Strategy</div>
+              <div class="sim-guide-sub">YouTube · Opens in Steam Overlay</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="section-kicker">One-Line Install</span>
+        <h2>Installed and live in under 60 seconds</h2>
+        <p class="section-lead">No Decky developer mode needed. Safe to re-run anytime to update atomically while keeping your saved stream keys.</p>
+      </div>
+
+      <div class="install-card">
+        <div class="install-tabs" role="tablist">
+          <button type="button" class="install-tab active" data-itab="script">Installer Script (Recommended)</button>
+          <button type="button" class="install-tab" data-itab="zip">Decky ZIP / URL</button>
+          <button type="button" class="install-tab" data-itab="uninstall">Uninstall</button>
+        </div>
+
+        <div class="install-pane" data-ipane="script">
+          <div class="cmd-bar">
+            <code id="cmdScript">curl -L https://github.com/VetTV-Studios/deck-live/raw/main/install.sh | sh</code>
+            <button type="button" class="copy-btn" data-copy="cmdScript">Copy</button>
+          </div>
+          <p class="install-note">
+            Run in <strong>Konsole</strong> (Desktop Mode). Verifies zip layout before unpacking, swaps <code>~/homebrew/plugins/Deck Live</code> atomically, and restarts <code>plugin_loader</code>. On SteamOS, run <code>passwd</code> first if you have never set a sudo password.
+          </p>
+        </div>
+
+        <div class="install-pane" data-ipane="zip" hidden>
+          <div class="cmd-bar">
+            <code id="cmdZip">https://github.com/VetTV-Studios/deck-live/releases/latest/download/deck-live.zip</code>
+            <button type="button" class="copy-btn" data-copy="cmdZip">Copy URL</button>
+          </div>
+          <p class="install-note">
+            In Game Mode, open <strong>Decky → Settings → General → Developer mode</strong>, then paste the URL above into <strong>Developer → Install Plugin from URL</strong> (or download the ZIP from <a href="https://github.com/VetTV-Studios/deck-live/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>).
+          </p>
+        </div>
+
+        <div class="install-pane" data-ipane="uninstall" hidden>
+          <div class="cmd-bar">
+            <code id="cmdUninstall">curl -L https://github.com/VetTV-Studios/deck-live/raw/main/uninstall.sh | sh</code>
+            <button type="button" class="copy-btn" data-copy="cmdUninstall">Copy</button>
+          </div>
+          <p class="install-note">
+            Keeps your saved settings and stream keys by default. To also delete settings and keys, append <code>| PURGE=1 sh</code>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="section-kicker">Built for Handheld Broadcasts</span>
+        <h2>Everything you need inside Quick Access</h2>
+        <p class="section-lead">Engineered for smooth hardware encoding, zero-hassle controller navigation, and strict local stream-key protection.</p>
+      </div>
+
+      <div class="grid-3">
+        <article class="card">
+          <div class="card-icon live">🎙</div>
+          <h3>Live Mic Mute &amp; Privacy Pause</h3>
+          <p>Mute your microphone or trigger Privacy Pause (solid black video + muted game &amp; mic audio) mid-stream without disconnecting RTMP. Adjust game volume and mic gain live, and keep mute/pause intact across auto-reconnects.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">⚡</div>
+          <h3>Hardware VA-API H.264</h3>
+          <p>Zero-copy GPU scaling (<code>vapostproc</code>) and CBR encoding via <code>vah264enc</code>, automatically falling back to <code>vaapih264enc</code>, <code>openh264enc</code>, or <code>x264enc</code>. Presets from 720p30 up to 1200p60 (16:10) with aspect-safe letterboxing.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🎮</div>
+          <h3>In-Overlay Game Help</h3>
+          <p>Auto-detects your running game to search walkthroughs, boss guides, locked Steam achievement tips, and handheld settings on YouTube. Includes 7-day SQLite offline caching, API quota guard, and SHA256-verified <code>yt-dlp</code> fallback.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon amber">🔒</div>
+          <h3>Zero Stream-Key Leaks</h3>
+          <p>Keys live only in <code>settings.json</code> (mode <code>0600</code>, fsync'd), are redacted from every log and error, and travel over stdin — never on argv. Fallback <code>gst-launch</code> mode locks ptrace via <code>PR_SET_DUMPABLE=0</code> and fails closed if unsupported.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🔁</div>
+          <h3>Smart Auto-Reconnect</h3>
+          <p>Wi-Fi hiccup? Deck Live retries automatically at 2s, 5s, 10s, 20s, and every 30s for up to 5 minutes while preserving your session uptime, mute state, and privacy blackout. Press Stop anytime to cancel.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🩺</div>
+          <h3>20-Second Diagnostics</h3>
+          <p>Record a local test clip to <code>~/Videos/decky-live-test.flv</code> before going live. Inspect gamescope node discovery, active encoder, audio peak dB, frame pacing, stalls, and real-time sync in one tap.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="pipeline">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="section-kicker">Under the Hood</span>
+        <h2>Low-latency GStreamer architecture</h2>
+        <p class="section-lead">Two isolated branches muxed into streamable FLV with constant frame rate (CFR), 2-second keyframes, and tunable A/V sync offset (−500…+500 ms).</p>
+      </div>
+
+      <div class="pipeline-box">
+        <div class="pipe-track">
+          <span class="pipe-label">Video</span>
+          <span class="pipe-node">pipewiresrc (gamescope)</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node accent">videobalance (passthrough / pause blackout)</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node">vapostproc + videorate CFR</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node accent">vah264enc CBR</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node">flvmux</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node live">rtmp2sink (RTMPS)</span>
+        </div>
+        <div class="pipe-track">
+          <span class="pipe-label">Audio</span>
+          <span class="pipe-node">pulsesrc (game monitor)</span>
+          <span class="pipe-arrow">+</span>
+          <span class="pipe-node">mic → webrtcdsp</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node accent">live volume / mute</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node">audiomixer → AAC 160k</span>
+          <span class="pipe-arrow">→</span>
+          <span class="pipe-node">flvmux</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="whats-new">
+    <div class="wrap">
+      <div class="release-banner">
+        <span class="section-kicker">Release Highlight · v2.1.0</span>
+        <h2>What's new in Deck Live 2.1.0</h2>
+        <p class="section-lead">Built from real community feedback (Issue #8) with live broadcast controls, a tabbed Quick Access console UI, and security/reliability fixes.</p>
+        <ul class="release-list">
+          <li><strong>Live Mic Mute &amp; Privacy Stream Pause:</strong> Mute your mic or black out video + silence audio mid-stream without dropping YouTube or Twitch RTMP. State survives auto-reconnects.</li>
+          <li><strong>Mid-Stream Audio Mixing:</strong> Adjust Game Volume and Mic Gain live while streaming in PyGObject worker mode.</li>
+          <li><strong>Modernized Tabbed Quick Access UI:</strong> Live telemetry cards (FPS, kbps, dropped), always-on-top broadcast controls, and 4 clean tabs (Audio, Help, Setup, Diag) — no more scrolling past 8 videos to adjust settings.</li>
+          <li><strong>Game Help Polish &amp; Fixes:</strong> Decodes HTML entities in YouTube API video titles (no more <code>&amp;#39;</code>), adds Re-detect Game, duration overlay badges, daily API quota bar, and one-click Clear Cache.</li>
+          <li><strong>Security &amp; Hygiene:</strong> Patches <code>cross-spawn</code> vulnerability (7.1.2), adds Clear Saved Stream Key button, dynamic version display, safer temp packaging in <code>package.sh</code>, and fixes uptime negative flicker &amp; stale health state.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="devices">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="section-kicker">Compatibility</span>
+        <h2>Tested handhelds &amp; bitrates</h2>
+        <p class="section-lead">Twitch video is automatically capped at 6000 kbps CBR (1 s VBV buffer, 2 s GOP, 0 B-frames) to prevent ingest rejects; YouTube uses full preset bitrates.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Device / OS</th><th>Status</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Lenovo Legion Go</strong><br><span style="color:var(--muted);font-size:0.84rem">Bazzite (GStreamer 1.28)</span></td>
+                <td><span class="tag-ok">Verified</span></td>
+                <td>1080p60 YouTube &amp; Twitch, VA-API H.264, in sync at −160 ms</td>
+              </tr>
+              <tr>
+                <td><strong>CachyOS Handheld</strong><br><span style="color:var(--muted);font-size:0.84rem">Steamify CachyOS · Decky</span></td>
+                <td><span class="tag-ok">Community Verified</span></td>
+                <td>Native PyGObject worker with full live mute &amp; privacy pause</td>
+              </tr>
+              <tr>
+                <td><strong>Steam Deck LCD / OLED</strong><br><span style="color:var(--muted);font-size:0.84rem">SteamOS Stable / Beta</span></td>
+                <td><span class="tag-beta">Store Testing</span></td>
+                <td>Supported via protected <code>gst-launch</code> runner without PyGObject</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap table-bitrates">
+          <table>
+            <thead>
+              <tr><th>Preset</th><th>Resolution / FPS</th><th>YouTube</th><th>Twitch Cap</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>720p30</code></td><td>1280×720 @ 30</td><td>4500 kbps</td><td>3000 kbps</td></tr>
+              <tr><td><code>720p60</code></td><td>1280×720 @ 60</td><td>6000 kbps</td><td>4500 kbps</td></tr>
+              <tr><td><code>1080p30</code></td><td>1920×1080 @ 30</td><td>6000 kbps</td><td>4500 kbps</td></tr>
+              <tr><td><code>1080p60</code></td><td>1920×1080 @ 60</td><td>9000 kbps</td><td>6000 kbps</td></tr>
+              <tr><td><code>1200p60</code></td><td>1920×1200 @ 60</td><td>9500 kbps</td><td>6000 kbps</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="section-kicker">FAQ</span>
+        <h2>Common questions</h2>
+      </div>
+      <details class="faq-item" open>
+        <summary>Does Privacy Pause disconnect my YouTube or Twitch stream?</summary>
+        <p>No. Privacy Pause keeps your RTMP connection alive by sending solid black frames (via <code>videobalance</code>) and muting both game and microphone audio inside GStreamer. Viewers stay connected and resuming is instant with zero A/V drift.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Why do live mic mute and pause require PyGObject?</summary>
+        <p>Live element property updates (muting <code>micvol</code>, blanking <code>vbal</code>, and adjusting audio gain mid-stream) run through Deck Live's PyGObject worker (<code>gst_worker.py</code>), which ships out of the box on Bazzite, CachyOS, and most Arch/Fedora handhelds. On stock SteamOS without <code>python3-gobject</code>, Deck Live falls back to the protected <code>gst-launch</code> runner for streaming.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How are my stream keys protected?</summary>
+        <p>Keys are saved locally in <code>~/homebrew/settings/Deck Live/settings.json</code> with mode <code>0600</code> (owner-only), never sent to any VetTV server, redacted from logs/errors, and passed via stdin instead of command-line arguments so other local processes cannot inspect them in <code>/proc</code>.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Do I need a YouTube API key for Game Help?</summary>
+        <p>No. You can use a personal YouTube Data API v3 key (protected by a 90-call/day quota guard) or run completely key-free using <code>yt-dlp</code> on your system <code>PATH</code> or Deck Live's one-click SHA256-verified download.</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <div>
+      <strong>Deck Live v2.1.0</strong> · Made by <a href="https://vettvstudios.com" target="_blank" rel="noopener">VetTV Studios</a> · BSD-3-Clause License
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/VetTV-Studios/deck-live/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/VetTV-Studios/deck-live/issues" target="_blank" rel="noopener">Issues</a>
+      <a href="./privacy/">Privacy</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const RATES = {
+    youtube: { "720p60": 6000, "1080p60": 9000, "1200p60": 9500 },
+    twitch:  { "720p60": 4500, "1080p60": 6000, "1200p60": 6000 }
+  };
+  const LABELS = { youtube: "YouTube", twitch: "Twitch" };
+
+  let live = false, paused = false, muted = false, secs = 0, timer = null;
+  let plat = "youtube", preset = "1080p60";
+
+  const card = document.getElementById("simCard");
+  const stateText = document.getElementById("simStateText");
+  const timerEl = document.getElementById("simTimer");
+  const targetChip = document.getElementById("simTargetChip");
+  const rateChip = document.getElementById("simRateChip");
+  const micChip = document.getElementById("simMicChip");
+  const telemetry = document.getElementById("simTelemetry");
+  const fpsEl = document.getElementById("simFps");
+  const kbpsEl = document.getElementById("simKbps");
+  const liveBtn = document.getElementById("simLiveBtn");
+  const liveControls = document.getElementById("simLiveControls");
+  const pauseBtn = document.getElementById("simPauseBtn");
+  const muteBtn = document.getElementById("simMuteBtn");
+
+  const fmt = (s) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+    .map((n) => String(n).padStart(2, "0")).join(":");
+
+  function render() {
+    const kbps = RATES[plat][preset];
+    targetChip.textContent = `${LABELS[plat]} · ${preset}`;
+    rateChip.textContent = `${kbps}k CBR`;
+    micChip.textContent = muted ? "Mic Muted" : "Mic On";
+    micChip.className = "sim-chip " + (muted ? "amber" : "teal");
+    timerEl.textContent = fmt(secs);
+
+    if (!live) {
+      card.dataset.state = "offline";
+      stateText.textContent = "OFFLINE";
+      telemetry.hidden = true;
+      liveControls.hidden = true;
+      liveBtn.textContent = "● Go Live";
+      liveBtn.className = "sim-btn go";
+    } else {
+      card.dataset.state = paused ? "paused" : "live";
+      stateText.textContent = paused ? "PAUSED · PRIVACY" : "LIVE ON AIR";
+      telemetry.hidden = false;
+      liveControls.hidden = false;
+      liveBtn.textContent = "■ Stop Stream";
+      liveBtn.className = "sim-btn stop";
+      pauseBtn.textContent = paused ? "▶ Resume Stream" : "⏸ Privacy Pause";
+      pauseBtn.className = "sim-btn" + (paused ? " active-warn" : "");
+      muteBtn.textContent = muted ? "🎙 Unmute Mic" : "🔇 Mute Mic";
+      muteBtn.className = "sim-btn" + (muted ? " active-warn" : "");
+    }
+  }
+
+  liveBtn.addEventListener("click", () => {
+    live = !live;
+    if (live) {
+      secs = 0; paused = false; muted = false;
+      timer = setInterval(() => {
+        secs++;
+        const base = RATES[plat][preset];
+        fpsEl.textContent = (59.8 + Math.random() * 0.4).toFixed(1);
+        kbpsEl.textContent = String(Math.round(base + (Math.random() * 140 - 70)));
+        timerEl.textContent = fmt(secs);
+      }, 1000);
+    } else {
+      clearInterval(timer);
+      secs = 0; paused = false; muted = false;
+    }
+    render();
+  });
+
+  pauseBtn.addEventListener("click", () => { paused = !paused; render(); });
+  muteBtn.addEventListener("click", () => { muted = !muted; render(); });
+
+  document.querySelectorAll("#simPlatPills .sim-pill-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      plat = b.dataset.plat;
+      document.querySelectorAll("#simPlatPills .sim-pill-btn").forEach((x) => x.classList.toggle("active", x === b));
+      render();
+    });
+  });
+
+  document.querySelectorAll("#simPresetPills .sim-pill-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      preset = b.dataset.preset;
+      document.querySelectorAll("#simPresetPills .sim-pill-btn").forEach((x) => x.classList.toggle("active", x === b));
+      render();
+    });
+  });
+
+  document.querySelectorAll(".sim-tab").forEach((t) => {
+    t.addEventListener("click", () => {
+      const target = t.dataset.simtab;
+      document.querySelectorAll(".sim-tab").forEach((x) => x.classList.toggle("active", x === t));
+      document.getElementById("simPanelStream").hidden = target !== "stream";
+      document.getElementById("simPanelHelp").hidden = target !== "help";
+    });
+  });
+
+  document.querySelectorAll(".install-tab").forEach((t) => {
+    t.addEventListener("click", () => {
+      const k = t.dataset.itab;
+      document.querySelectorAll(".install-tab").forEach((x) => x.classList.toggle("active", x === t));
+      document.querySelectorAll(".install-pane").forEach((p) => { p.hidden = p.dataset.ipane !== k; });
+    });
+  });
+
+  document.querySelectorAll(".copy-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const el = document.getElementById(btn.dataset.copy);
+      try {
+        await navigator.clipboard.writeText(el.textContent.trim());
+        const prev = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = prev; }, 1600);
+      } catch {}
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
   "name": "Deck Live",
   "author": "Vet",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "flags": [],
   "api_version": 1,
   "publish": {
@@ -14,7 +14,7 @@
       "game-help",
       "guides"
     ],
-    "description": "Stream Game Mode to YouTube or Twitch from Quick Access with hardware H.264, mic mix, A/V sync, auto-reconnect, and in-panel YouTube Game Help for the running title.",
+    "description": "Stream Game Mode to YouTube or Twitch from Quick Access with hardware H.264, live mic mute, privacy stream pause, A/V sync, auto-reconnect, and in-panel YouTube Game Help.",
     "image": "https://raw.githubusercontent.com/VetTV-Studios/deck-live/main/assets/icon.png"
   }
 }

@@ -18,6 +18,19 @@ except Exception as _e:  # never let the add-on break streaming
     decky.logger.error(f"Game Help unavailable: {_e}")
 
 SETTINGS_PATH = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+_PLUGIN_VERSION = None
+
+
+def _plugin_version():
+    global _PLUGIN_VERSION
+    if _PLUGIN_VERSION is None:
+        try:
+            p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin.json")
+            with open(p) as f:
+                _PLUGIN_VERSION = str(json.load(f).get("version") or "2.1.0")
+        except Exception:
+            _PLUGIN_VERSION = "2.1.0"
+    return _PLUGIN_VERSION
 
 # Ingest endpoints. Stream key is appended at start time.
 # "fallback": alternate plain-RTMP URL (not used automatically in v1; rtmp2sink handles RTMPS).
@@ -193,7 +206,7 @@ async def _has_element(name, env):
     return bool(await _run(f"gst-inspect-1.0 {shlex.quote(name)}", env))
 
 
-ELEMENTS = ["pipewiresrc", "pulsesrc", "vapostproc", "vah264enc", "vaapih264enc", "openh264enc",
+ELEMENTS = ["pipewiresrc", "pulsesrc", "vapostproc", "videobalance", "vah264enc", "vaapih264enc", "openh264enc",
             "x264enc", "avenc_aac", "webrtcdsp", "audiocheblimit", "audiodynamic", "level", "fdkaacenc", "flvmux", "rtmp2sink", "h264parse", "audiomixer"]
 
 
@@ -247,9 +260,12 @@ async def _spawn(env, args):
         proc = await asyncio.create_subprocess_exec(
             SYS_PY, WORKER, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=1 << 20)
-        proc.stdin.write(json.dumps({"pipeline": pipe, "duration": args.get("_duration")}).encode())
+        cfg = {"pipeline": pipe, "duration": args.get("_duration"),
+               "paused": bool(args.get("paused")), "mic_muted": bool(args.get("mic_muted"))}
+        proc.stdin.write((json.dumps(cfg) + "\n").encode())
         await proc.stdin.drain()
-        proc.stdin.close()
+        if args.get("_duration") is not None:
+            proc.stdin.close()
         return proc, "worker", enc
     network = args.get("sink_el") != "filesink"
     if network and not await _secure_gst_available(env):
@@ -271,16 +287,24 @@ async def _spawn(env, args):
 
 
 async def _stop_proc(proc, timeout=10):
-    if proc.returncode is not None:
-        return
     try:
-        proc.send_signal(2)
-        await asyncio.wait_for(proc.wait(), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-    except ProcessLookupError:
-        pass
+        if proc.returncode is not None:
+            return
+        try:
+            proc.send_signal(2)
+            await asyncio.wait_for(proc.wait(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+        except ProcessLookupError:
+            pass
+    finally:
+        stdin = getattr(proc, "stdin", None)
+        if stdin is not None and hasattr(stdin, "close"):
+            try:
+                stdin.close()
+            except Exception:
+                pass
 
 
 async def _abandon_proc(proc):
@@ -321,7 +345,8 @@ NO_NODE_MSG = ("Gamescope capture not found. Open this from Game Mode (not Deskt
 
 
 def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_dev=None,
-                    game_vol=100, mic_gain=50, meter=False, av_offset_ms=0, shell=True):
+                    game_vol=100, mic_gain=50, meter=False, av_offset_ms=0, shell=True,
+                    mic_muted=False, paused=False):
     """Return (pipeline string, encoder name) or raise RuntimeError.
     shell=True -> quoted for /bin/sh + gst-launch; False -> for Gst.parse_launch (worker)."""
     def qv(v):  # quote a property value
@@ -380,12 +405,14 @@ def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_de
     araw = "audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate=48000,channels=2"
     gdev = f"device={qv(game_dev)}" if game_dev else "device=@DEFAULT_MONITOR@"
     gvol = max(0, min(100, int(game_vol))) / 100.0
+    gmute = "true" if paused else "false"
     lvl = "level name=gamelevel interval=250000000 post-messages=true ! " if meter and have.get("level") else ""
-    game = f"{psrc} {gdev} ! {araw} ! volume volume={gvol:.2f} ! {lvl}"
+    game = f"{psrc} {gdev} ! {araw} ! volume name=gamevol volume={gvol:.2f} mute={gmute} ! {lvl}"
     aout = f"{shift}{aenc} name=aenc bitrate=160000 ! aacparse ! {qa} ! mux."
     if mic:
         mdev = f"device={qv(mic_dev)}" if mic_dev else ""
         mvol = max(0, min(100, int(mic_gain))) / 50.0  # 50% = unity, 100% = 2x
+        mmute = "true" if (paused or mic_muted) else "false"
         if have.get("webrtcdsp"):
             clean = ("audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! "
                      "webrtcdsp echo-cancel=false noise-suppression=true noise-suppression-level=high "
@@ -396,7 +423,7 @@ def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_de
                 clean += "audiocheblimit mode=high-pass cutoff=100 ! "
             if have.get("audiodynamic"):
                 clean += "audiodynamic mode=expander characteristics=soft-knee threshold=0.03 ratio=3 ! "
-        micp = (f"{psrc} {mdev} ! {clean}{araw} ! volume volume={mvol:.2f} ! {qa} ! amix.")
+        micp = (f"{psrc} {mdev} ! {clean}{araw} ! volume name=micvol volume={mvol:.2f} mute={mmute} ! {qa} ! amix.")
         audio = (f"audiomixer name=amix ! audioconvert ! {aout} {game}{qa} ! amix. {micp}")
     else:
         audio = f"{game}audioconvert ! {aout}"
@@ -404,6 +431,9 @@ def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_de
         sink = f"rtmp2sink name=out location={qv(location)} async-connect=true sync=false"
     else:
         sink = f"filesink name=out location={qv(location)} sync=false"
+    # Zero-copy passthrough when unpaused (brightness=0, contrast=1); blacks out video when paused.
+    vbal = (f"videobalance name=vbal brightness={'-1.0' if paused else '0.0'} "
+            f"contrast={'0.0' if paused else '1.0'} ! ") if (have.get("videobalance") and sink_el == "rtmp2sink") else ""
     # gamescope only sends frames on damage; keepalive just bridges long idle gaps, videorate makes CFR.
     keep = 100
     pipe = (f"flvmux name=mux streamable=true latency=100000000 ! {sink} "
@@ -412,7 +442,7 @@ def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_de
             # frames; videorate duplicates (cheap refs) after scaling to reach constant fps.
             f"pipewiresrc name=vsrc path={node} do-timestamp=true keepalive-time={keep} always-copy=true ! "
             f"queue name=capq max-size-buffers=3 max-size-time=0 max-size-bytes=0 leaky=downstream ! "
-            f"{conv} ! {venc} ! h264parse config-interval=-1 ! {caps} ! {vshift}{q} ! mux. {audio}")
+            f"{vbal}{conv} ! {venc} ! h264parse config-interval=-1 ! {caps} ! {vshift}{q} ! mux. {audio}")
     return pipe, enc
 
 
@@ -431,20 +461,31 @@ class Plugin:
     reconnecting = 0
     stopping = False
     starting = False
+    mic_muted = False
+    paused = False
+    mode = None
+    pause_capable = False
     health = {}
 
     # ---------- settings ----------
     async def get_state(self):
         s = _load()
+        live = self._live()
         return {
+            "version": _plugin_version(),
             "platforms": [{"id": k, "label": v["label"], "needs_url": not v["url"]} for k, v in PLATFORMS.items() if k in ENABLED_PLATFORMS],
             "presets": list(PRESETS.keys()),
             "bitrates": {pl: {pr: _effective_kbps(pl, pr) for pr in PRESETS} for pl in ENABLED_PLATFORMS},
             "platform": s["platform"], "preset": s["preset"], "mic": s["mic"], "mic_gain": s["mic_gain"], "game_vol": s["game_vol"], "av_offset": s["av_offset"],
             "has_key": {k: bool(v) for k, v in s["keys"].items()},
             "custom_urls": s["custom_urls"],
-            "live": self._live(), "reconnecting": self.reconnecting,
+            "live": live, "reconnecting": self.reconnecting,
             "started_at": self.started_at, "error": self.last_error,
+            "mic_muted": self.mic_muted if live else False,
+            "paused": self.paused if live else False,
+            "mode": self.mode if live else None,
+            "live_controls": bool(live and self.mode == "worker"),
+            "pause_capable": bool(live and self.mode == "worker" and self.pause_capable),
         }
 
     async def save_settings(self, platform, preset, mic, mic_gain=50, game_vol=100, av_offset=0):
@@ -462,10 +503,17 @@ class Plugin:
 
     async def set_stream_key(self, platform, key):
         s = _load()
-        s["keys"][platform] = (key or "").strip()
+        cleaned = (key or "").strip()
+        if cleaned:
+            s["keys"][platform] = cleaned
+        else:
+            s["keys"].pop(platform, None)
         _save(s)
-        decky.logger.info(f"Stream key updated for {platform}")  # never log the key
+        decky.logger.info(f"Stream key {'updated' if cleaned else 'cleared'} for {platform}")  # never log the key
         return True
+
+    async def clear_stream_key(self, platform):
+        return await self.set_stream_key(platform, "")
 
     async def set_custom_url(self, platform, url):
         s = _load()
@@ -502,6 +550,9 @@ class Plugin:
             if node is None:
                 return self._fail(NO_NODE_MSG)
             location = base.rstrip("/") + ("/" + key if key else "")
+            self.mic_muted = False
+            self.paused = False
+            self.pause_capable = bool(have.get("videobalance"))
             ctx = {"env": env, "have": have, "s": s, "p": p, "location": location, "base": base, "key": key}
             try:
                 proc, mode = await self._launch(ctx)
@@ -510,7 +561,7 @@ class Plugin:
             self.started_at = time.time()  # kept across reconnects
             self.reconnecting = 0
             self.stop_ev = asyncio.Event()
-            self.session = asyncio.get_event_loop().create_task(self._session(proc, mode, ctx))
+            self.session = asyncio.get_running_loop().create_task(self._session(proc, mode, ctx))
             await self._emit_status()
             return {"ok": True}
         finally:
@@ -519,6 +570,9 @@ class Plugin:
     async def _launch(self, ctx):
         """(Re)resolve capture node + audio and spawn the pipeline. Raises RuntimeError."""
         env, s = ctx["env"], ctx["s"]
+        latest = _load()
+        game_vol = latest.get("game_vol", s["game_vol"])
+        mic_gain = latest.get("mic_gain", s["mic_gain"])
         node = await _find_gamescope_node(env)
         if node is None:
             raise RuntimeError(NO_NODE_MSG)
@@ -526,16 +580,84 @@ class Plugin:
         decky.logger.info(f"Audio: game={game_dev} mic={mic_dev if s['mic'] else 'off'}")
         proc, mode, enc = await _spawn(env, dict(
             have=ctx["have"], node=node, p=ctx["p"], mic=s["mic"], sink_el="rtmp2sink",
-            location=ctx["location"], game_dev=game_dev, mic_dev=mic_dev, game_vol=s["game_vol"],
-            mic_gain=s["mic_gain"], av_offset_ms=s["av_offset"]))
+            location=ctx["location"], game_dev=game_dev, mic_dev=mic_dev, game_vol=game_vol,
+            mic_gain=mic_gain, av_offset_ms=s["av_offset"],
+            mic_muted=self.mic_muted, paused=self.paused))
         decky.logger.info(f"Started ({mode}, encoder {enc}, preset {s['preset']}) -> {ctx['base']}/<redacted>")
         self.proc = proc
+        self.mode = mode
         self.health = {"mode": mode}
         return proc, mode
 
+    def _status_payload(self, live=None):
+        is_live = self._live() if live is None else bool(live)
+        return {
+            "live": is_live,
+            "started_at": self.started_at if is_live else None,
+            "error": self.last_error,
+            "reconnecting": self.reconnecting if is_live else 0,
+            "mic_muted": self.mic_muted if is_live else False,
+            "paused": self.paused if is_live else False,
+            "mode": self.mode if is_live else None,
+            "live_controls": bool(is_live and self.mode == "worker"),
+            "pause_capable": bool(is_live and self.mode == "worker" and self.pause_capable),
+        }
+
     async def _emit_status(self):
-        await decky.emit("stream_status", {"live": self._live(), "started_at": self.started_at,
-                                           "error": self.last_error, "reconnecting": self.reconnecting})
+        await decky.emit("stream_status", self._status_payload())
+
+    async def _send_worker_cmd(self, payload):
+        proc = self.proc
+        if proc is None or self.mode != "worker" or getattr(proc, "returncode", None) is not None:
+            return False
+        stdin = getattr(proc, "stdin", None)
+        if stdin is None or (hasattr(stdin, "is_closing") and stdin.is_closing()):
+            return False
+        try:
+            stdin.write((json.dumps(payload) + "\n").encode())
+            await stdin.drain()
+            return True
+        except Exception as e:
+            decky.logger.warning(f"Failed sending worker command {payload.get('cmd')}: {e}")
+            return False
+
+    async def set_mic_mute(self, muted):
+        if not self._live():
+            return {"ok": False, "error": "Not currently streaming"}
+        if self.mode != "worker":
+            return {"ok": False, "error": "Live mic mute requires PyGObject worker mode"}
+        self.mic_muted = bool(muted)
+        if self.proc is not None:
+            await self._send_worker_cmd({"cmd": "set_mic_mute", "muted": self.mic_muted})
+        decky.logger.info(f"Mic {'muted' if self.mic_muted else 'unmuted'} (live)")
+        await self._emit_status()
+        return {"ok": True, "mic_muted": self.mic_muted}
+
+    async def set_stream_paused(self, paused):
+        if not self._live():
+            return {"ok": False, "error": "Not currently streaming"}
+        if self.mode != "worker":
+            return {"ok": False, "error": "Live stream pause requires PyGObject worker mode"}
+        self.paused = bool(paused)
+        if self.proc is not None:
+            await self._send_worker_cmd({"cmd": "set_paused", "paused": self.paused})
+        decky.logger.info(f"Stream {'paused (privacy blackout)' if self.paused else 'resumed'} (live)")
+        await self._emit_status()
+        return {"ok": True, "paused": self.paused}
+
+    async def set_live_volumes(self, game_vol=None, mic_gain=None):
+        s = _load()
+        if game_vol is not None:
+            s["game_vol"] = max(0, min(100, int(game_vol)))
+        if mic_gain is not None:
+            s["mic_gain"] = max(0, min(100, int(mic_gain)))
+        _save(s)
+        if self._live() and self.mode == "worker" and self.proc is not None:
+            if game_vol is not None:
+                await self._send_worker_cmd({"cmd": "set_game_vol", "vol": s["game_vol"]})
+            if mic_gain is not None:
+                await self._send_worker_cmd({"cmd": "set_mic_gain", "gain": s["mic_gain"]})
+        return {"ok": True, "game_vol": s["game_vol"], "mic_gain": s["mic_gain"]}
 
     def _live(self):
         return self.session is not None and not self.session.done()
@@ -595,13 +717,18 @@ class Plugin:
             self.proc = None
             self.reconnecting = 0
             self.started_at = None
+            self.mic_muted = False
+            self.paused = False
+            self.mode = None
+            self.pause_capable = False
+            self.health = {}
             if self.stopping:
                 self.last_error = ""
             self.session_done()
 
     def session_done(self):
-        asyncio.get_event_loop().create_task(decky.emit(
-            "stream_status", {"live": False, "started_at": None, "error": self.last_error, "reconnecting": 0}))
+        asyncio.get_running_loop().create_task(decky.emit(
+            "stream_status", self._status_payload(live=False)))
 
     async def _watch(self, proc, key, mode):
         """Pump worker output until the process exits. Returns (rc, redacted error message)."""
@@ -765,7 +892,6 @@ class Plugin:
         if out["file_duration"] is not None and abs(out["file_duration"] - ref) > 1.5:
             w.append(f"File is {out['file_duration']} s for {ref} s wall-clock "
                      f"({round(100 * out['file_duration'] / ref)}% of realtime)")
-        out["stall"] = bool(w)
         if out["game_peak_db"] is not None and out["game_peak_db"] < -90:
             w.append("Game audio is digital silence; is a game/video playing?")
         out["stall"] = bool(w)
@@ -814,8 +940,16 @@ class Plugin:
                 "pin_channel": s["gh_pin_channel"],
                 "quota_used": gh.quota_used() if gh else 0,
                 "quota_limit": gamehelp.QUOTA_GUARD if gamehelp else 0,
+                "cache_entries": gh.cache_count() if gh else 0,
                 "ytdlp": bool(gh and gh.ytdlp_path()),
                 "topics": list(gamehelp.TOPICS.keys()) if gamehelp else []}
+
+    async def gh_clear_cache(self):
+        try:
+            self._gamehelp().clear_cache()
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
 
     async def gh_set_settings(self, enabled, pin_channel):
         s = _load()

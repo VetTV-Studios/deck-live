@@ -1,107 +1,169 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="Deck Live icon" width="128" height="128" />
+
 # Deck Live
 
-A Decky Loader plugin that lets you live stream Game Mode gameplay to **YouTube** or **Twitch** from the Quick Access menu, without switching to Desktop Mode — plus **Game Help** YouTube guides for the game you are playing.
+**Stream SteamOS, Bazzite, and CachyOS Game Mode directly to YouTube & Twitch from the Decky Loader Quick Access menu — with hardware VA-API H.264, live mic mute, privacy pause, and in-overlay Game Help.**
 
-![Deck Live store icon](assets/icon.png)
+[![Release](https://img.shields.io/github/v/release/VetTV-Studios/deck-live?style=flat-square&color=14d4b4&label=release)](https://github.com/VetTV-Studios/deck-live/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/VetTV-Studios/deck-live/ci.yml?style=flat-square&label=CI)](https://github.com/VetTV-Studios/deck-live/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/site-vettv--studios.github.io%2Fdeck--live-14d4b4?style=flat-square)](https://vettv-studios.github.io/deck-live/)
+[![Decky API](https://img.shields.io/badge/Decky%20API-v1-5b6eae?style=flat-square)](https://decky.xyz)
+[![License](https://img.shields.io/github/license/VetTV-Studios/deck-live?style=flat-square)](LICENSE)
 
-## Features
-- Platform picker (YouTube, Twitch) with a masked stream-key field. Keys are stored locally only (`settings.json`, mode 600), redacted from logs, and never passed on a command line.
-- Presets: 720p30, 720p60, 1080p30, **1080p60 (default)**, 1200p60 (16:10). Wider or taller screens are letterboxed, never stretched.
-- Hardware H.264 through VA-API (`vah264enc`), falling back to `vaapih264enc`, then `openh264enc`, then `x264enc`.
-- Game audio from the default output's monitor, plus an optional mic (off by default) with WebRTC noise suppression. Separate game-volume and mic-gain sliders.
-- A/V sync offset slider (−500…+500 ms; default −160 ms, tuned on Legion Go).
-- Live status, uptime, and health (fps, kbps, dropped/duplicated frames, stall warnings).
-- **Auto-reconnect**: after an unexpected drop it retries after 2, 5, 10, 20, then every 30 s, for up to 5 min. The panel shows "Reconnecting (n)…" and uptime is kept. Stop cancels.
-- **Run Diagnostics**: records a 20 s test to `~/Videos/decky-live-test.flv` without going live. It reports capture node, encoder, audio sources and level, frames vs expected, stalls, and file length vs wall-clock time.
-- **Game Help**: while a game is running, search YouTube for walkthroughs, boss guides, achievement guides, handheld best settings, or a custom query. Locked Steam achievements can be picked for targeted guides. Results open in the Steam overlay browser (press B to return).
+[**Website & Interactive Demo**](https://vettv-studios.github.io/deck-live/) · [**Latest Release**](https://github.com/VetTV-Studios/deck-live/releases/latest) · [**Changelog**](CHANGELOG.md) · [**Privacy Policy**](https://vettv-studios.github.io/deck-live/privacy/) · [**Report an Issue**](https://github.com/VetTV-Studios/deck-live/issues)
 
-## Game Help details
-- **YouTube API key (optional):** your own YouTube Data API v3 key, set in *Game Help settings*. Stored locally (mode 600) and never logged. Deck Live stops API search at 90 calls/day (below Google’s default 100) and switches to no-key mode until midnight PT.
-- **No-key mode:** uses `yt-dlp` on `PATH`, or a user-initiated download of the pinned 2026.08.19 zipapp kept only when its SHA256 matches the published release checksum.
-- **Caching:** 7 days per query; offline serves stale cache with an OFFLINE badge.
-- **Pinned channel:** defaults to VetTV Handheld (`UCTf3fhasLYzcP4LmSOd6mIw`); change or clear it in settings. Matching pinned videos sort first.
-- Prefetch: when a game starts, a default walkthrough search is warmed into cache after a short delay (does not interrupt streaming).
+</div>
 
-## Requirements
-- Decky Loader (API v1) in Game Mode (gamescope exposes the PipeWire video node `gamescope`).
-- PipeWire with pipewire-pulse (`pactl`, `pw-dump`).
-- GStreamer (tested with 1.28; 1.20+ likely needed for the `va` plugin) with `gst-launch-1.0`, `gst-inspect-1.0` and these elements: `pipewiresrc`, `pulsesrc`, `vapostproc`, `vah264enc` (or one of the fallback encoders), `h264parse`, `videorate`, `avenc_aac` (or `fdkaacenc`), `flvmux`, `rtmp2sink`. `level` and `webrtcdsp` are optional.
-- Required for streaming: system `python3` and GStreamer with the elements above. When PyGObject (`gi`, package `python3-gobject`) and the GStreamer typelibs are available, the worker reads the pipeline, including the stream key, from stdin. Otherwise, a protected `gst-launch-1.0` runner reads the pipeline over stdin and disables ptrace access before exec, preventing other local users from reading the key from `/proc/<pid>/cmdline`; health stats are unavailable in this mode. Go Live is refused if the system cannot protect the process arguments.
-- Game Help (optional): network access; optional YouTube API key; optional `yt-dlp`.
+---
 
-## Tested devices
-| Device | OS | Result |
-|---|---|---|
-| Lenovo Legion Go | Bazzite (GStreamer 1.28.8) | ✅ 1080p60 to YouTube, smooth, in sync at −160 ms |
-| Steam Deck LCD/OLED | SteamOS Stable/Beta/Preview | ❓ needs store-review testing (gst-launch path supports systems without PyGObject) |
+## Highlights
 
-## Install
+- **Stream straight from Game Mode** — Go live to **YouTube** (RTMPS) or **Twitch** without switching to Desktop Mode.
+- **Live Mic Mute & Privacy Stream Pause** *(new in v2.1.0)* — Mute your microphone or pause the stream (solid black video + muted game & mic audio) mid-broadcast without dropping RTMP. Adjust game volume and mic gain live. Mute and pause state are preserved across auto-reconnects.
+- **Hardware VA-API H.264** — GPU scaling (`vapostproc`, aspect-safe letterboxing) + CBR encoding (`vah264enc`), automatically falling back through `vaapih264enc` → `openh264enc` → `x264enc`. Presets: `720p30`, `720p60`, `1080p30`, **`1080p60` (default)**, and `1200p60 (16:10)`.
+- **Tabbed Quick Access Console UI** *(new in v2.1.0)* — Always-on-top status card with live FPS / kbps / dropped telemetry tiles and instant live controls, paired with 4 focused tabs (`Audio`, `Help`, `Setup`, `Diag`) designed for gamepad navigation.
+- **Audio Mix & A/V Sync** — Captures game audio from the default sink monitor plus an optional microphone with WebRTC noise suppression (`webrtcdsp`), live game/mic volume sliders, and tunable A/V sync offset (−500…+500 ms; default −160 ms).
+- **Auto-Reconnect** — Automatically retries after unexpected drops at `2s → 5s → 10s → 20s → 30s` (up to 5 minutes) while keeping session uptime, mic mute, and privacy pause state intact.
+- **20-Second Built-in Diagnostics** — Records a local test clip to `~/Videos/decky-live-test.flv` without going live, reporting capture node, active encoder, audio peak dB, frame pacing, stalls, and real-time sync.
+- **In-Overlay Game Help** — Detects your running game and pulls YouTube walkthroughs, boss guides, locked Steam achievement guides, handheld best settings, or custom searches right inside Quick Access. Results open in the Steam overlay browser (press **B** to return).
+- **Zero Stream-Key Leaks** — Keys stay local only in `settings.json` (`mode 0600`, fsync'd), are redacted from all logs and errors, and are sent over `stdin` — never on the command line. Fallback `gst-launch` mode locks ptrace (`PR_SET_DUMPABLE=0`) before exec and fails closed if unsupported.
 
-### Option 1: installer script (recommended, no developer mode)
-In Desktop Mode, open **Konsole** and run:
+---
 
-    curl -L https://github.com/VetTV-Studios/deck-live/raw/main/install.sh | sh
+## Quick Install
 
-It checks that Decky Loader is installed and downloads the latest release. It then replaces `~/homebrew/plugins/Deck Live` atomically and restarts Decky (`sudo systemctl restart plugin_loader`). Run it again any time to update.
-> **The installer needs your sudo password.** `~/homebrew/plugins` is owned by root, so the script asks for it.
-> - **SteamOS (Steam Deck):** the `deck` user has no password by default. If you've never set one, open **Konsole** in Desktop Mode and run `passwd` first, then run the installer.
-> - **Bazzite:** use your normal account password.
+### Option 1: One-Line Installer (Recommended, no developer mode)
+In **Desktop Mode**, open **Konsole** and run:
 
-To uninstall:
+```sh
+curl -L https://github.com/VetTV-Studios/deck-live/raw/main/install.sh | sh
+```
 
-    curl -L https://github.com/VetTV-Studios/deck-live/raw/main/uninstall.sh | sh            # keeps settings and stream keys
-    curl -L https://github.com/VetTV-Studios/deck-live/raw/main/uninstall.sh | PURGE=1 sh    # also deletes settings and keys
+The installer verifies Decky Loader, checks the release zip layout before extracting, swaps `~/homebrew/plugins/Deck Live` atomically, and restarts `plugin_loader`. Re-run it anytime to update.
 
-### Option 2: ZIP + Decky developer mode
-1. Download the zip from the [latest release](https://github.com/VetTV-Studios/deck-live/releases/latest).
-2. Decky → Settings (gear) → General → enable **Developer mode**.
-3. Decky → Settings → **Developer** → **Install Plugin from ZIP**, then pick the zip. (Or use **Install Plugin from URL** with `https://github.com/VetTV-Studios/deck-live/releases/latest/download/deck-live.zip`.)
+> **Sudo password note:** `~/homebrew/plugins` is owned by root.
+> - **SteamOS (Steam Deck):** If you have never set a password for `deck`, run `passwd` in Konsole first.
+> - **Bazzite / CachyOS:** Use your normal account password.
+
+**Uninstall:**
+
+```sh
+curl -L https://github.com/VetTV-Studios/deck-live/raw/main/uninstall.sh | sh            # keeps settings & stream keys
+curl -L https://github.com/VetTV-Studios/deck-live/raw/main/uninstall.sh | PURGE=1 sh    # also deletes settings & keys
+```
+
+### Option 2: Decky Developer Mode (ZIP or URL)
+1. Open **Decky → Settings (gear) → General** and enable **Developer mode**.
+2. Go to **Decky → Settings → Developer → Install Plugin from URL** and paste:
+   ```
+   https://github.com/VetTV-Studios/deck-live/releases/latest/download/deck-live.zip
+   ```
+   *(Or download the ZIP manually from [Releases](https://github.com/VetTV-Studios/deck-live/releases/latest) and use **Install Plugin from ZIP**.)*
 
 ### Option 3: Decky Plugin Store
-After the Plugin Database PR is merged, install from Decky → Store → search **Deck Live**. See [`STORE.md`](STORE.md) for the submission checklist.
+Once merged into the Decky Plugin Database, install from **Decky → Store → Deck Live**. See [`STORE.md`](STORE.md) for the store submission checklist.
+
+---
 
 ## Usage
-1. Open Quick Access, then Deck Live.
-2. Choose a platform, paste the stream key, and tap Save Key.
-3. Choose a preset (optional), and tap **Go Live**.
-4. Use **Run Diagnostics** first if anything looks wrong.
-5. With a game running, use **Game Help** to pick a topic or search, then open a video in the overlay browser.
 
-## Build
-    pnpm install && pnpm build
-    ./package.sh        # -> ./deck-live.zip (streaming workers + gamehelp + store icon)
+1. Switch to **Game Mode** and open **Quick Access → Decky → Deck Live**.
+2. Open the **Setup** tab, choose **YouTube** or **Twitch**, paste your stream key, and tap **Save Stream Key**.
+3. Open the **Audio** tab to select your preset, toggle your microphone, or adjust A/V sync.
+4. Tap **Go Live** — while live, use **Pause Stream (Privacy Blackout)**, **Mute Microphone**, and live volume sliders directly from the panel.
+5. Open the **Diag** tab and run a **20s Diagnostics test** anytime you want to verify capture, encoder, audio peak, and frame pacing.
+6. Open the **Help** tab while in a game for instant YouTube walkthroughs, boss guides, and locked achievement tips.
 
-    pnpm test           # Python unit suite
-    # CI also runs: frontend build, search-game TS test, shellcheck
+---
 
-## How it works
-`main.py` (the Decky backend) builds a GStreamer pipeline and runs it in `gst_worker.py` (system python3 + PyGObject) when available. Otherwise, it starts `gst-launch-1.0` through `gst_launch_worker.py`; that runner reads the pipeline from stdin and disables ptrace access before exec, preventing other local users from reading the key from `/proc/<pid>/cmdline`:
+## Tested Devices & Compatibility
 
-    pipewiresrc(gamescope, always-copy) → leaky queue → vapostproc (GPU scale, add-borders)
-      → videorate (CFR) → vah264enc (CBR, 2 s GOP, no B-frames) → h264parse → [video delay = −A/V offset]
-    pulsesrc(<default sink>.monitor) [+ mic → webrtcdsp] → audiomixer → [audio delay = +A/V offset] → AAC 160k
-      → flvmux(streamable) → rtmp2sink (async-connect, sync=false)
+| Device / Distro | OS | Status | Notes |
+|---|---|---|---|
+| **Lenovo Legion Go** | Bazzite (GStreamer 1.28.8) | ✅ Verified | 1080p60 YouTube & Twitch, smooth VA-API H.264, in sync at −160 ms |
+| **CachyOS Handheld** | Steamify CachyOS (Decky) | ✅ Community verified | Native PyGObject worker with full live mic mute & privacy pause |
+| **Steam Deck LCD / OLED** | SteamOS Stable / Beta / Preview | 🧪 Store testing | Supported via protected `gst-launch` runner without PyGObject |
 
-The worker reports stats as JSON on stdout. The backend forwards them to the panel and logs them every 10 s (Decky plugin log under `~/homebrew/logs/`).
+### Presets & Bitrate Caps
 
-Game Help (`gamehelp.py`) searches YouTube via the Data API or yt-dlp, caches in SQLite under the plugin runtime dir, and never blocks the streamer event loop for network I/O.
+| Preset | Resolution / FPS | YouTube CBR | Twitch Cap (CBR) |
+|---|---|---|---|
+| `720p30` | 1280×720 @ 30 | 4500 kbps | 3000 kbps |
+| `720p60` | 1280×720 @ 60 | 6000 kbps | 4500 kbps |
+| `1080p30` | 1920×1080 @ 30 | 6000 kbps | 4500 kbps |
+| `1080p60` *(default)* | 1920×1080 @ 60 | 9000 kbps | 6000 kbps |
+| `1200p60 (16:10)` | 1920×1200 @ 60 | 9500 kbps | 6000 kbps |
+
+Audio is encoded at **160 kbps AAC** (48 kHz stereo). Twitch streams enforce a 1 s VBV/CPB buffer, 2 s GOP, and 0 B-frames.
+
+---
+
+## Architecture
+
+`main.py` builds a two-branch GStreamer pipeline and launches it in `gst_worker.py` (system `python3` + PyGObject) when available, enabling live telemetry and live mute/pause/volume commands over newline-delimited JSON on `stdin`. When PyGObject is absent (e.g., stock SteamOS), it falls back to `gst_launch_worker.py`, which reads the pipeline over `stdin` and calls `prctl(PR_SET_DUMPABLE, 0)` before `exec` to hide process arguments from other local users.
+
+```text
+Video: pipewiresrc(gamescope, always-copy) → leaky queue → videobalance (passthrough / blackout)
+         → vapostproc (GPU scale, letterbox) → videorate (CFR) → vah264enc (CBR, 2s GOP)
+         → h264parse → [video delay = −A/V offset] → flvmux → rtmp2sink (RTMPS)
+
+Audio: pulsesrc(<default sink>.monitor) → gamevol (live vol/mute)
+         [+ mic → webrtcdsp → micvol (live gain/mute)] → audiomixer
+         → [audio delay = +A/V offset] → AAC 160k → flvmux
+```
+
+**Game Help (`gamehelp.py`)** runs off the streaming event loop:
+- **YouTube API key (optional):** Stored locally (`mode 0600`), guarded at 90 search calls/day (Pacific Time) before seamlessly falling back to no-key mode.
+- **No-key mode:** Prefers system `yt-dlp` on `PATH`, or offers a user-initiated download of pinned `yt-dlp 2026.08.19` kept only when its SHA256 matches the published release checksum.
+- **Caching:** 7-day SQLite cache per normalized query; serves stale cache with an `OFFLINE` badge when disconnected; clearable in settings.
+- **Pinned channel:** Defaults to VetTV Handheld (`UCTf3fhasLYzcP4LmSOd6mIw`); customizable or clearable in settings.
+
+---
+
+## Requirements
+
+- **Decky Loader** (API v1) in Game Mode (`gamescope` PipeWire video source).
+- **PipeWire** with `pipewire-pulse` (`pactl`, `pw-dump`).
+- **GStreamer** (1.20+, tested with 1.28) with `gst-launch-1.0`, `gst-inspect-1.0`, and: `pipewiresrc`, `pulsesrc`, `vapostproc`, `vah264enc` (or fallback encoder), `h264parse`, `videorate`, `avenc_aac` (or `fdkaacenc`), `flvmux`, `rtmp2sink`. Optional enhancements: `videobalance` (video privacy blackout), `level` (diagnostics peak meter), `webrtcdsp` (mic noise suppression).
+- **System `python3`**: PyGObject (`python3-gobject`) enables live telemetry, live mic mute, privacy pause, and live audio sliders. Without PyGObject, protected `gst-launch` mode still streams safely.
+
+---
 
 ## Ingest URLs
-| Platform | URL |
+
+| Platform | Ingest Endpoint |
 |---|---|
-| YouTube | rtmps://a.rtmps.youtube.com:443/live2 |
-| Twitch | rtmp://ingest.global-contribute.live-video.net/app (Twitch's auto/global ingest) |
+| **YouTube** | `rtmps://a.rtmps.youtube.com:443/live2` |
+| **Twitch** | `rtmp://ingest.global-contribute.live-video.net/app` |
 
-Kick, Facebook and Rumble can be re-enabled later via `PLATFORMS` and `ENABLED_PLATFORMS` in `main.py`.
+Kick, Facebook, and Rumble endpoints can be re-enabled via `PLATFORMS` and `ENABLED_PLATFORMS` in `main.py`.
 
-## Known limitations
-- One destination at a time; no multistream.
-- Twitch uses the global ingest, not the nearest regional server. Twitch video is capped at 6000 kbps CBR (1080p60/1200p60 6000, 1080p30 and 720p60 4500, 720p30 3000) with a 1 s VBV/CPB buffer, 2 s keyframes and no B-frames. YouTube keeps the full preset bitrates.
-- Gamescope only sends frames when the screen changes. Static scenes are filled with duplicates, which is expected.
-- Changing audio output (for example plugging in headphones) mid-stream keeps capturing the old device until a reconnect or restart.
-- No bitrate adaptation; on weak uplinks use 720p.
-- Steam Deck SteamOS store testing still required for Plugin Database approval.
-- Game Help needs network; without an API key or yt-dlp, search cannot fetch new results (cached results still work offline).
+---
+
+## Known Limitations
+
+- Single destination at a time (no multistreaming).
+- Live mic mute, privacy pause, mid-stream volume sliders, and live FPS/kbps telemetry require PyGObject (`python3-gobject`).
+- Changing the system audio output (e.g., plugging in headphones) mid-stream continues capturing the previous sink until reconnect or restart.
+- Static screens in Gamescope produce duplicated frames from `videorate` by design to maintain constant frame rate.
+- No automatic bitrate adaptation; choose 720p on constrained uplinks.
+
+---
+
+## Development & Build
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build          # compiles src/ -> dist/index.js
+./package.sh        # creates ./deck-live.zip
+pnpm test           # runs Python unit suite
+node --experimental-strip-types --test tests/search-game.test.ts
+```
+
+CI runs frontend build, TypeScript tests, Python + GStreamer unit tests, and `shellcheck` on every push and pull request.
 
 ## License
-BSD-3-Clause. See `LICENSE`.
+
+BSD-3-Clause. See [`LICENSE`](LICENSE).

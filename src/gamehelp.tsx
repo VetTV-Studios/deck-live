@@ -1,18 +1,44 @@
 // Game Help add-on: YouTube help videos for the running game (spec 04).
 // Uses undocumented Steam/Decky internals defensively: every access is guarded.
 import {
-  ButtonItem, DropdownItem, PanelSection, PanelSectionRow, TextField, ToggleField, Field,
-  Router, Navigation,
+  ButtonItem,
+  DropdownItem,
+  Field,
+  Navigation,
+  PanelSection,
+  PanelSectionRow,
+  Router,
+  TextField,
+  ToggleField,
 } from "@decky/ui";
-import { callable } from "@decky/api";
+import { callable, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
+import { FaGamepad, FaSearch, FaSync, FaTrash } from "react-icons/fa";
 import { resolveSearchGame, type RunningGame } from "./searchGame";
 
 type Item = { id: string; title: string; channel: string; duration?: number | null; views?: number | null; pinned?: boolean };
-type Result = { query?: string; provider: string | null; items: Item[]; cached?: boolean; offline?: boolean;
-  note?: string; error?: string; quota_used?: number; quota_limit?: number; ytdlp?: boolean };
-type GhSettings = { enabled: boolean; has_key: boolean; pin_channel: string; quota_used: number;
-  quota_limit: number; ytdlp: boolean; topics: string[] };
+type Result = {
+  query?: string;
+  provider: string | null;
+  items: Item[];
+  cached?: boolean;
+  offline?: boolean;
+  note?: string;
+  error?: string;
+  quota_used?: number;
+  quota_limit?: number;
+  ytdlp?: boolean;
+};
+type GhSettings = {
+  enabled: boolean;
+  has_key: boolean;
+  pin_channel: string;
+  quota_used: number;
+  quota_limit: number;
+  cache_entries?: number;
+  ytdlp: boolean;
+  topics: string[];
+};
 type Ach = { id: string; name: string; pct?: number };
 
 const ghGetSettings = callable<[], GhSettings>("gh_get_settings");
@@ -20,10 +46,14 @@ const ghSetSettings = callable<[boolean, string], boolean>("gh_set_settings");
 const ghSetApiKey = callable<[string], boolean>("gh_set_api_key");
 export const ghSearch = callable<[string, string, string, boolean], Result>("gh_search");
 const ghInstallYtdlp = callable<[], { ok: boolean; error?: string }>("gh_install_ytdlp");
+const ghClearCache = callable<[], { ok: boolean; error?: string }>("gh_clear_cache");
 
 const TOPIC_LABELS: Record<string, string> = {
-  walkthrough: "Walkthrough", boss: "Boss guide", achievements: "Achievements",
-  settings: "Best settings (handheld)", next: "What to do next",
+  walkthrough: "Walkthrough",
+  boss: "Boss guide",
+  achievements: "Achievements",
+  settings: "Best settings (handheld)",
+  next: "What to do next",
 };
 
 export type { RunningGame };
@@ -33,12 +63,16 @@ export function getRunningGame(): RunningGame | null {
   try {
     const app: any = (Router as any)?.MainRunningApp;
     if (app && app.appid && app.display_name) return { appid: String(app.appid), name: String(app.display_name) };
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
   try {
     const apps: any[] = (Router as any)?.RunningApps ?? [];
     const a = apps.find((x) => x?.display_name);
     if (a) return { appid: String(a.appid), name: String(a.display_name) };
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return null;
 }
 
@@ -50,9 +84,13 @@ async function getLockedAchievements(appid: string): Promise<Ach[]> {
     if (!fn) return [];
     const res: any = await fn.call(sc.Apps, String(appid));
     const list: any[] = res?.data?.rgAchievements ?? [];
-    return list.filter((a) => a && !a.bAchieved && a.strName)
-      .map((a) => ({ id: String(a.strID), name: String(a.strName),
-        pct: typeof a.flAchieved === "number" ? a.flAchieved : undefined }))
+    return list
+      .filter((a) => a && !a.bAchieved && a.strName)
+      .map((a) => ({
+        id: String(a.strID),
+        name: String(a.strName),
+        pct: typeof a.flAchieved === "number" ? a.flAchieved : undefined,
+      }))
       .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0));
   } catch {
     return [];
@@ -61,15 +99,35 @@ async function getLockedAchievements(appid: string): Promise<Ach[]> {
 
 function openVideo(id: string) {
   const url = `https://www.youtube.com/watch?v=${id}`;
-  try { Navigation.CloseSideMenus?.(); } catch { /* ignore */ }
-  try { Navigation.NavigateToExternalWeb(url); return; } catch { /* fall through */ }
-  try { (Router as any).NavigateToExternalWeb(url); return; } catch { /* fall through */ }
-  try { (window as any).SteamClient?.URL?.ExecuteSteamURL?.(`steam://openurl/${url}`); } catch { /* ignore */ }
+  try {
+    Navigation.CloseSideMenus?.();
+  } catch {
+    /* ignore */
+  }
+  try {
+    Navigation.NavigateToExternalWeb(url);
+    return;
+  } catch {
+    /* fall through */
+  }
+  try {
+    (Router as any).NavigateToExternalWeb(url);
+    return;
+  } catch {
+    /* fall through */
+  }
+  try {
+    (window as any).SteamClient?.URL?.ExecuteSteamURL?.(`steam://openurl/${url}`);
+  } catch {
+    /* ignore */
+  }
 }
 
 const fmtDur = (s?: number | null) => {
   if (!s) return "";
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  const h = Math.floor(s / 3600),
+    m = Math.floor((s % 3600) / 60),
+    x = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
 };
 const fmtViews = (v?: number | null) =>
@@ -84,6 +142,7 @@ export function GameHelpSection() {
   const [ach, setAch] = useState<string>("");
   const [res, setRes] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [keyInput, setKeyInput] = useState("");
   const [pinInput, setPinInput] = useState("");
@@ -94,7 +153,7 @@ export function GameHelpSection() {
       setCfg(c);
       setPinInput(c.pin_channel);
     } catch {
-      setCfg({ enabled: false, has_key: false, pin_channel: "", quota_used: 0, quota_limit: 0, ytdlp: false, topics: [] });
+      setCfg({ enabled: false, has_key: false, pin_channel: "", quota_used: 0, quota_limit: 0, cache_entries: 0, ytdlp: false, topics: [] });
     }
   };
 
@@ -102,7 +161,25 @@ export function GameHelpSection() {
     const target = resolveSearchGame(detected, game);
     if (!target) return;
     setBusy(true);
-    try { setRes(await ghSearch(target.name, t, extra, refresh)); } finally { setBusy(false); loadCfg(); }
+    try {
+      setRes(await ghSearch(target.name, t, extra, refresh));
+    } finally {
+      setBusy(false);
+      loadCfg();
+    }
+  };
+
+  const detectAndLoad = () => {
+    const detected = getRunningGame();
+    setGame(detected);
+    setAch("");
+    if (detected) {
+      run(topic, "", false, detected);
+      getLockedAchievements(detected.appid).then(setAchs);
+    } else {
+      setAchs([]);
+      setRes(null);
+    }
   };
 
   useEffect(() => {
@@ -119,101 +196,334 @@ export function GameHelpSection() {
     return (
       <PanelSection title="Game Help">
         <PanelSectionRow>
-          <ToggleField label="Enable Game Help" checked={false}
-            onChange={async (v) => { await ghSetSettings(v, cfg.pin_channel); loadCfg(); }} />
+          <ToggleField
+            label="Enable Game Help"
+            checked={false}
+            onChange={async (v) => {
+              await ghSetSettings(v, cfg.pin_channel);
+              loadCfg();
+            }}
+          />
         </PanelSectionRow>
       </PanelSection>
     );
   }
 
-  const mode = res?.provider === "api" ? "YouTube API" : res?.provider === "yt-dlp" ? "No-key mode (yt-dlp)" : res?.provider ?? "";
+  const mode = res?.provider === "api" ? "YouTube API" : res?.provider === "yt-dlp" ? "No-key (yt-dlp)" : res?.provider ?? "";
+  const quotaPct = cfg && cfg.quota_limit > 0 ? Math.min(100, Math.round((cfg.quota_used / cfg.quota_limit) * 100)) : 0;
+
   return (
     <PanelSection title="Game Help">
       {!game ? (
-        <PanelSectionRow><div style={{ fontSize: 12 }}>Start a game to see help videos for it.</div></PanelSectionRow>
+        <>
+          <PanelSectionRow>
+            <div
+              style={{
+                background: "rgba(255, 255, 255, 0.04)",
+                border: "1px solid rgba(255, 255, 255, 0.09)",
+                borderRadius: 8,
+                padding: "10px",
+                fontSize: 11.5,
+                color: "#9eb3cc",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <FaGamepad style={{ flexShrink: 0, color: "#14d4b4" }} />
+              <span>Launch a game to pull walkthroughs, boss guides, and handheld settings automatically.</span>
+            </div>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={detectAndLoad}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <FaSync /> Detect Running Game
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
+        </>
       ) : (
         <>
           <PanelSectionRow>
-            <Field label={game.name} description={
-              [mode, res?.cached ? "cached" : "", res?.offline ? "OFFLINE" : "",
-               cfg?.has_key ? `${cfg.quota_used}/${cfg.quota_limit} searches today` : ""].filter(Boolean).join(" · ")} />
+            <Field
+              label={game.name}
+              description={[
+                mode,
+                res?.cached ? "cached" : "",
+                res?.offline ? "OFFLINE" : "",
+                cfg?.has_key ? `${cfg.quota_used}/${cfg.quota_limit} API today` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
           </PanelSectionRow>
           <PanelSectionRow>
-            <DropdownItem label="Topic" rgOptions={Object.keys(TOPIC_LABELS).map((k) => ({ data: k, label: TOPIC_LABELS[k] }))}
-              selectedOption={topic} onChange={(o) => { setTopic(o.data); setAch(""); run(o.data); }} />
+            <DropdownItem
+              label="Topic"
+              rgOptions={Object.keys(TOPIC_LABELS).map((k) => ({ data: k, label: TOPIC_LABELS[k] }))}
+              selectedOption={topic}
+              onChange={(o) => {
+                setTopic(o.data);
+                setAch("");
+                run(o.data);
+              }}
+            />
           </PanelSectionRow>
           {achs.length > 0 && (
             <PanelSectionRow>
-              <DropdownItem label={`Locked achievements (${achs.length})`}
-                rgOptions={[{ data: "", label: "Pick an achievement…" },
-                  ...achs.slice(0, 100).map((a) => ({ data: a.name, label: a.pct != null ? `${a.name} (${a.pct.toFixed(1)}%)` : a.name }))]}
-                selectedOption={ach} onChange={(o) => { setAch(o.data); if (o.data) run("achievement", o.data); }} />
+              <DropdownItem
+                label={`Locked achievements (${achs.length})`}
+                rgOptions={[
+                  { data: "", label: "Pick an achievement…" },
+                  ...achs.slice(0, 100).map((a) => ({
+                    data: a.name,
+                    label: a.pct != null ? `${a.name} (${a.pct.toFixed(1)}%)` : a.name,
+                  })),
+                ]}
+                selectedOption={ach}
+                onChange={(o) => {
+                  setAch(o.data);
+                  if (o.data) run("achievement", o.data);
+                }}
+              />
             </PanelSectionRow>
           )}
           <PanelSectionRow>
-            <TextField label="Search" value={custom} onChange={(e) => setCustom(e.target.value)} />
+            <TextField label="Custom search" value={custom} onChange={(e) => setCustom(e.target.value)} />
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem layout="below" disabled={busy || !custom.trim()} onClick={() => run("custom", custom.trim())}>
-              Search “{game.name} {custom.trim()}”
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <FaSearch /> Search “{game.name} {custom.trim()}”
+              </span>
             </ButtonItem>
           </PanelSectionRow>
-          {busy && <PanelSectionRow><div style={{ fontSize: 12 }}>Searching…</div></PanelSectionRow>}
-          {res?.error && <PanelSectionRow><div style={{ color: "#f66", fontSize: 11 }}>{res.error}</div></PanelSectionRow>}
-          {res?.note && !res.error && <PanelSectionRow><div style={{ color: "#fa0", fontSize: 11 }}>{res.note}</div></PanelSectionRow>}
-          {(res?.items ?? []).map((v) => (
-            <PanelSectionRow key={v.id}>
-              <ButtonItem layout="below" onClick={() => openVideo(v.id)}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center", textAlign: "left" }}>
-                  <img src={`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`} style={{ width: 96, height: 54, objectFit: "cover", flexShrink: 0 }} />
-                  <div style={{ fontSize: 11, lineHeight: 1.25, overflow: "hidden" }}>
-                    <div style={{ fontWeight: "bold" }}>{v.pinned ? "[Pinned] " : ""}{v.title}</div>
-                    <div style={{ opacity: 0.7 }}>{[v.channel, fmtDur(v.duration), fmtViews(v.views)].filter(Boolean).join(" · ")}</div>
-                  </div>
-                </div>
-              </ButtonItem>
+
+          {busy && (
+            <PanelSectionRow>
+              <div style={{ fontSize: 11.5, color: "#43ecd0" }}>Searching YouTube guides…</div>
             </PanelSectionRow>
-          ))}
+          )}
+          {res?.error && (
+            <PanelSectionRow>
+              <div
+                style={{
+                  background: "rgba(255, 59, 92, 0.14)",
+                  border: "1px solid rgba(255, 59, 92, 0.4)",
+                  borderRadius: 7,
+                  padding: "6px 8px",
+                  color: "#ff8c9e",
+                  fontSize: 11,
+                }}
+              >
+                {res.error}
+              </div>
+            </PanelSectionRow>
+          )}
+          {res?.note && !res.error && (
+            <PanelSectionRow>
+              <div
+                style={{
+                  background: "rgba(255, 176, 32, 0.12)",
+                  border: "1px solid rgba(255, 176, 32, 0.35)",
+                  borderRadius: 7,
+                  padding: "6px 8px",
+                  color: "#ffc252",
+                  fontSize: 11,
+                }}
+              >
+                {res.note}
+              </div>
+            </PanelSectionRow>
+          )}
+
+          {(res?.items ?? []).map((v) => {
+            const dur = fmtDur(v.duration);
+            return (
+              <PanelSectionRow key={v.id}>
+                <ButtonItem layout="below" onClick={() => openVideo(v.id)}>
+                  <div style={{ display: "flex", gap: 9, alignItems: "center", textAlign: "left", width: "100%" }}>
+                    <div style={{ position: "relative", width: 96, height: 54, flexShrink: 0, borderRadius: 6, overflow: "hidden", background: "#0b111b" }}>
+                      <img
+                        src={`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`}
+                        alt={v.title}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                      {dur && (
+                        <span
+                          style={{
+                            position: "absolute",
+                            right: 3,
+                            bottom: 3,
+                            background: "rgba(0, 0, 0, 0.82)",
+                            color: "#fff",
+                            fontSize: 9,
+                            fontFamily: "monospace",
+                            fontWeight: 700,
+                            padding: "1px 4px",
+                            borderRadius: 3,
+                          }}
+                        >
+                          {dur}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11, lineHeight: 1.3, overflow: "hidden", flex: 1 }}>
+                      {v.pinned && (
+                        <span
+                          style={{
+                            display: "inline-block",
+                            background: "rgba(20, 212, 180, 0.18)",
+                            color: "#43ecd0",
+                            fontSize: 9,
+                            fontWeight: 700,
+                            padding: "1px 5px",
+                            borderRadius: 4,
+                            marginBottom: 2,
+                            marginRight: 4,
+                          }}
+                        >
+                          PINNED
+                        </span>
+                      )}
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {v.title}
+                      </div>
+                      <div style={{ opacity: 0.72, fontSize: 10, marginTop: 2 }}>
+                        {[v.channel, fmtViews(v.views)].filter(Boolean).join(" · ")}
+                      </div>
+                    </div>
+                  </div>
+                </ButtonItem>
+              </PanelSectionRow>
+            );
+          })}
+
           {res && res.items.length > 0 && (
-            <PanelSectionRow><div style={{ fontSize: 10, opacity: 0.6 }}>Results from YouTube. Opens youtube.com in the Steam browser.</div></PanelSectionRow>
+            <PanelSectionRow>
+              <div style={{ fontSize: 10, opacity: 0.6 }}>Opens in the Steam overlay browser (press B to return).</div>
+            </PanelSectionRow>
           )}
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy} onClick={() => run(ach ? "achievement" : topic, ach, true)}>Refresh</ButtonItem>
+            <ButtonItem layout="below" disabled={busy} onClick={() => run(ach ? "achievement" : topic, ach, true)}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <FaSync /> Refresh Results
+              </span>
+            </ButtonItem>
           </PanelSectionRow>
         </>
       )}
+
       <PanelSectionRow>
         <ToggleField label="Game Help settings" checked={showSettings} onChange={setShowSettings} />
       </PanelSectionRow>
       {showSettings && cfg && (
         <>
           <PanelSectionRow>
-            <ToggleField label="Enable Game Help" checked={cfg.enabled}
-              onChange={async (v) => { await ghSetSettings(v, cfg.pin_channel); loadCfg(); }} />
+            <ToggleField
+              label="Enable Game Help"
+              checked={cfg.enabled}
+              onChange={async (v) => {
+                await ghSetSettings(v, cfg.pin_channel);
+                loadCfg();
+              }}
+            />
           </PanelSectionRow>
           <PanelSectionRow>
-            <TextField label={cfg.has_key ? "YouTube API key (saved)" : "YouTube API key (optional)"} bIsPassword
-              value={keyInput} onChange={(e) => setKeyInput(e.target.value)} />
+            <TextField
+              label={cfg.has_key ? "YouTube API key (saved)" : "YouTube API key (optional)"}
+              bIsPassword
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+            />
           </PanelSectionRow>
           <PanelSectionRow>
-            <ButtonItem layout="below" onClick={async () => { await ghSetApiKey(keyInput); setKeyInput(""); loadCfg(); }}>
+            <ButtonItem
+              layout="below"
+              onClick={async () => {
+                await ghSetApiKey(keyInput);
+                setKeyInput("");
+                loadCfg();
+              }}
+            >
               {keyInput ? "Save API key" : "Clear API key"}
             </ButtonItem>
           </PanelSectionRow>
+          {cfg.has_key && cfg.quota_limit > 0 && (
+            <PanelSectionRow>
+              <div style={{ fontSize: 10.5, color: "#9eb3cc" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span>Daily API quota guard</span>
+                  <span style={{ fontFamily: "monospace" }}>
+                    {cfg.quota_used}/{cfg.quota_limit}
+                  </span>
+                </div>
+                <div style={{ height: 5, borderRadius: 99, background: "rgba(255, 255, 255, 0.1)", overflow: "hidden" }}>
+                  <div
+                    style={{
+                      width: `${quotaPct}%`,
+                      height: "100%",
+                      background: quotaPct > 85 ? "#ffb020" : "#14d4b4",
+                    }}
+                  />
+                </div>
+              </div>
+            </PanelSectionRow>
+          )}
           <PanelSectionRow>
-            <TextField label="Pinned channel ID (UC…), e.g. VetTV" value={pinInput} onChange={(e) => setPinInput(e.target.value)}
-              onBlur={() => ghSetSettings(cfg.enabled, pinInput).then(loadCfg)} />
+            <TextField
+              label="Pinned channel ID (UC…), e.g. VetTV"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              onBlur={() => ghSetSettings(cfg.enabled, pinInput).then(loadCfg)}
+            />
           </PanelSectionRow>
           <PanelSectionRow>
-            <Field label="No-key fallback" description={cfg.ytdlp ? "yt-dlp found" : "yt-dlp not installed"} />
+            <Field label="No-key fallback" description={cfg.ytdlp ? "yt-dlp ready" : "yt-dlp not installed"} />
           </PanelSectionRow>
           {!cfg.ytdlp && (
             <PanelSectionRow>
-              <ButtonItem layout="below" onClick={async () => { const r = await ghInstallYtdlp(); if (!r.ok) setRes({ provider: null, items: [], error: r.error }); loadCfg(); }}>
-                Download pinned yt-dlp (checksum verified)
+              <ButtonItem
+                layout="below"
+                disabled={installBusy}
+                onClick={async () => {
+                  setInstallBusy(true);
+                  try {
+                    const r = await ghInstallYtdlp();
+                    if (!r.ok) setRes({ provider: null, items: [], error: r.error });
+                    else toaster.toast({ title: "Deck Live", body: "Verified yt-dlp installed" });
+                    await loadCfg();
+                  } finally {
+                    setInstallBusy(false);
+                  }
+                }}
+              >
+                {installBusy ? "Downloading & verifying…" : "Download pinned yt-dlp (SHA256)"}
               </ButtonItem>
             </PanelSectionRow>
           )}
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              onClick={async () => {
+                const r = await ghClearCache();
+                if (r.ok) toaster.toast({ title: "Deck Live", body: "Cleared Game Help cache" });
+                await loadCfg();
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <FaTrash /> Clear Cache ({cfg.cache_entries ?? 0} saved)
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
         </>
       )}
     </PanelSection>
@@ -231,11 +541,21 @@ export function registerGameHelpPrefetch(): () => void {
       setTimeout(() => {
         const g = getRunningGame();
         if (g && String(g.appid) === String(n.unAppID)) {
-          ghGetSettings().then((c) => { if (c.enabled) ghSearch(g.name, "walkthrough", "", false); }).catch(() => {});
+          ghGetSettings()
+            .then((c) => {
+              if (c.enabled) ghSearch(g.name, "walkthrough", "", false);
+            })
+            .catch(() => {});
         }
       }, 20000);
     });
-    return () => { try { h?.unregister?.(); } catch { /* ignore */ } };
+    return () => {
+      try {
+        h?.unregister?.();
+      } catch {
+        /* ignore */
+      }
+    };
   } catch {
     return () => {};
   }
