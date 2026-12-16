@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0 — 2026-12-16
+- **Multi-Platform & Custom RTMP(S)**: Added first-class **Kick** (8000 kbps CBR cap), **Rumble**, and **Custom RTMP(S)** destinations alongside YouTube and Twitch, with strict RTMP(S) URL validation and full stream-key/URL redaction.
+- **Microphone Input Picker**: Enumerates real PipeWire/PulseAudio microphones (`list_audio_devices`, excluding `.monitor` devices) so you can choose between headset, USB-C, and built-in mics right inside the Audio tab.
+- **Headphone Hot-Swap Recovery (`reload_audio`)**: Plugged in headphones mid-stream? Tap **Reload Audio** to rebind your game monitor and mic immediately without losing stream uptime, mute state, or privacy pause.
+- **Branded BRB / Privacy Pause Slate**: Privacy Pause now displays a customizable centered `"STREAM PAUSED — BE RIGHT BACK"` message via `textoverlay` (zero-cost `silent=true` passthrough when unpaused; graceful fallback to solid black when `textoverlay` is unavailable).
+- **Local Recording Mode**: Tap **Record Locally** to capture hardware-encoded VA-API H.264 + AAC gameplay directly to `~/Videos/Deck Live/deck-live-YYYYMMDD-HHMMSS.flv` without needing a stream key, with full live mic mute, BRB pause slate, and telemetry.
+- **Azure Pipelines CI/CD**: Added `azure-pipelines.yml` for Ubuntu frontend build, TypeScript tests, Python + GStreamer unit suite, `shellcheck`, and verified `deck-live.zip` artifact packaging.
+- **Dedicated Product Home**: Hosted at **https://www.vettvstudios.com/deck-live** (deployed via Vercel) alongside GitHub Pages.
+
 ## 2.1.0 — 2026-12-16
 - **Live Mic Mute & Privacy Stream Pause** (closes [#8](https://github.com/VetTV-Studios/deck-live/issues/8)):
   - Mute/unmute your microphone live mid-stream without interrupting the broadcast.

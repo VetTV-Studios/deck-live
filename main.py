@@ -1,4 +1,5 @@
 import asyncio
+import datetime as _dt
 import json
 import re
 import os
@@ -33,10 +34,8 @@ def _plugin_version():
     return _PLUGIN_VERSION
 
 # Ingest endpoints. Stream key is appended at start time.
-# "fallback": alternate plain-RTMP URL (not used automatically in v1; rtmp2sink handles RTMPS).
-# To re-add platforms later, add entries here and list their id in ENABLED_PLATFORMS.
-# Previously drafted: kick (rtmps, AWS IVS), facebook (rtmps://live-api-s.facebook.com:443/rtmp),
-# rumble/custom (user-supplied URL, "url": "").
+# "fallback": alternate plain-RTMP URL (not used automatically; rtmp2sink handles RTMPS).
+# Platforms with empty "url" prompt for a user-supplied RTMP(S) server URL (validated before use).
 PLATFORMS = {
     "youtube": {"label": "YouTube",
                 "url": "rtmps://a.rtmps.youtube.com:443/live2",
@@ -48,8 +47,19 @@ PLATFORMS = {
                # Twitch rejects/destabilizes >6000 kbps video; per-preset video caps (kbps)
                "max_kbps": {"1080p60": 6000, "1200p60 (16:10)": 6000, "1080p30": 4500,
                             "720p60": 4500, "720p30": 3000}},
+    "kick": {"label": "Kick",
+             "url": "",
+             "url_hint": "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
+             "max_kbps": {"1080p60": 8000, "1200p60 (16:10)": 8000, "1080p30": 6000,
+                          "720p60": 6000, "720p30": 4500}},
+    "rumble": {"label": "Rumble",
+               "url": "",
+               "url_hint": "rtmp://live.rumble.com/live"},
+    "custom": {"label": "Custom RTMP(S)",
+               "url": "",
+               "url_hint": "rtmps://ingest.example.com/live"},
 }
-ENABLED_PLATFORMS = ["youtube", "twitch"]
+ENABLED_PLATFORMS = ["youtube", "twitch", "kick", "rumble", "custom"]
 
 PRESETS = {
     "720p30": {"w": 1280, "h": 720, "fps": 30, "kbps": 4500},
@@ -59,7 +69,10 @@ PRESETS = {
     "1200p60 (16:10)": {"w": 1920, "h": 1200, "fps": 60, "kbps": 9500},
 }
 
-DEFAULTS = {"platform": "youtube", "preset": "1080p60", "mic": False, "mic_gain": 50, "game_vol": 100, "av_offset": -160,
+DEFAULT_PAUSE_TEXT = "STREAM PAUSED — BE RIGHT BACK"
+
+DEFAULTS = {"platform": "youtube", "preset": "1080p60", "mic": False, "mic_device": "", "mic_gain": 50,
+            "game_vol": 100, "av_offset": -160, "pause_text": DEFAULT_PAUSE_TEXT,
             "keys": {}, "custom_urls": {},
             "gh_api_key": "", "gh_pin_channel": "UCTf3fhasLYzcP4LmSOd6mIw", "gh_enabled": True}
 
@@ -108,6 +121,26 @@ def _save(s):
 
 
 _URL_RE = re.compile(r"\brtmps?://[^\s'\"<>]+", re.I)
+_UNSAFE_CHARS_RE = re.compile(r"[\s'\"`$;<>\\\x00-\x1f\x7f]")
+
+
+def _validate_rtmp_url(url):
+    """Return normalized RTMP(S) URL or raise ValueError if invalid or unsafe."""
+    u = (url or "").strip()
+    if not u:
+        return ""
+    if _UNSAFE_CHARS_RE.search(u):
+        raise ValueError("Server URL contains invalid characters or spaces")
+    parts = urllib.parse.urlsplit(u)
+    if parts.scheme.lower() not in ("rtmp", "rtmps") or not parts.hostname:
+        raise ValueError("Server URL must start with rtmp:// or rtmps:// and include a hostname")
+    return u
+
+
+def _sanitize_pause_text(text):
+    cleaned = re.sub(r"[\r\n\t\"'`\\;\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)[:80]
+    return cleaned or DEFAULT_PAUSE_TEXT
 
 
 def _redact(text, key=None):
@@ -186,7 +219,35 @@ async def _pactl(args, env):
     return (await _run(f"pactl {args}", env)).strip()
 
 
-async def _resolve_audio(env):
+async def _list_mic_sources(env):
+    """Return real microphone input sources [{id, label}], excluding .monitor loopback devices."""
+    raw = await _pactl("list sources", env)
+    sources = []
+    cur_name, cur_desc = None, None
+
+    def flush():
+        if cur_name and not cur_name.endswith(".monitor"):
+            sources.append({"id": cur_name, "label": cur_desc or cur_name})
+
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.startswith("Source #"):
+            flush()
+            cur_name, cur_desc = None, None
+        elif s.startswith("Name:"):
+            cur_name = s.split(":", 1)[1].strip()
+        elif s.startswith("Description:"):
+            cur_desc = s.split(":", 1)[1].strip()
+    flush()
+    if not sources:
+        for line in (await _pactl("list short sources", env)).splitlines():
+            cols = line.split("\t")
+            if len(cols) >= 2 and cols[1] and not cols[1].endswith(".monitor"):
+                sources.append({"id": cols[1], "label": cols[1]})
+    return sources
+
+
+async def _resolve_audio(env, preferred_mic=None):
     """Return (game_monitor_device, mic_source_device); None if unresolved."""
     sink = await _pactl("get-default-sink", env)
     src = await _pactl("get-default-source", env)
@@ -199,6 +260,12 @@ async def _resolve_audio(env):
     game = f"{sink}.monitor" if sink else None
     if src and src.endswith(".monitor"):
         src = None  # default source is a monitor, not a real mic
+    if preferred_mic:
+        avail = {m["id"] for m in await _list_mic_sources(env)}
+        if not avail or preferred_mic in avail:
+            src = preferred_mic
+        else:
+            decky.logger.warning(f"Saved mic device '{preferred_mic}' not found; falling back to default")
     return game, src
 
 
@@ -206,7 +273,7 @@ async def _has_element(name, env):
     return bool(await _run(f"gst-inspect-1.0 {shlex.quote(name)}", env))
 
 
-ELEMENTS = ["pipewiresrc", "pulsesrc", "vapostproc", "videobalance", "vah264enc", "vaapih264enc", "openh264enc",
+ELEMENTS = ["pipewiresrc", "pulsesrc", "vapostproc", "videobalance", "textoverlay", "vah264enc", "vaapih264enc", "openh264enc",
             "x264enc", "avenc_aac", "webrtcdsp", "audiocheblimit", "audiodynamic", "level", "fdkaacenc", "flvmux", "rtmp2sink", "h264parse", "audiomixer"]
 
 
@@ -346,7 +413,7 @@ NO_NODE_MSG = ("Gamescope capture not found. Open this from Game Mode (not Deskt
 
 def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_dev=None,
                     game_vol=100, mic_gain=50, meter=False, av_offset_ms=0, shell=True,
-                    mic_muted=False, paused=False):
+                    mic_muted=False, paused=False, allow_pause=None, pause_text=DEFAULT_PAUSE_TEXT):
     """Return (pipeline string, encoder name) or raise RuntimeError.
     shell=True -> quoted for /bin/sh + gst-launch; False -> for Gst.parse_launch (worker)."""
     def qv(v):  # quote a property value
@@ -431,9 +498,16 @@ def _build_pipeline(have, node, p, mic, sink_el, location, game_dev=None, mic_de
         sink = f"rtmp2sink name=out location={qv(location)} async-connect=true sync=false"
     else:
         sink = f"filesink name=out location={qv(location)} sync=false"
+    use_pause = (sink_el == "rtmp2sink") if allow_pause is None else bool(allow_pause)
     # Zero-copy passthrough when unpaused (brightness=0, contrast=1); blacks out video when paused.
-    vbal = (f"videobalance name=vbal brightness={'-1.0' if paused else '0.0'} "
-            f"contrast={'0.0' if paused else '1.0'} ! ") if (have.get("videobalance") and sink_el == "rtmp2sink") else ""
+    vbal = ""
+    if use_pause and have.get("videobalance"):
+        vbal = (f"videobalance name=vbal brightness={'-1.0' if paused else '0.0'} "
+                f"contrast={'0.0' if paused else '1.0'} ! ")
+        if have.get("textoverlay"):
+            slate = _sanitize_pause_text(pause_text)
+            vbal += (f"textoverlay name=pausetxt text={qv(slate)} silent={'false' if paused else 'true'} "
+                     f"halignment=center valignment=center font-desc={qv('Sans Bold 32')} shaded-background=true ! ")
     # gamescope only sends frames on damage; keepalive just bridges long idle gaps, videorate makes CFR.
     keep = 100
     pipe = (f"flvmux name=mux streamable=true latency=100000000 ! {sink} "
@@ -461,10 +535,14 @@ class Plugin:
     reconnecting = 0
     stopping = False
     starting = False
+    reloading = False
     mic_muted = False
     paused = False
+    recording = False
+    recording_file = None
     mode = None
     pause_capable = False
+    slate_capable = False
     health = {}
 
     # ---------- settings ----------
@@ -473,22 +551,32 @@ class Plugin:
         live = self._live()
         return {
             "version": _plugin_version(),
-            "platforms": [{"id": k, "label": v["label"], "needs_url": not v["url"]} for k, v in PLATFORMS.items() if k in ENABLED_PLATFORMS],
+            "platforms": [
+                {"id": k, "label": v["label"], "needs_url": not v["url"], "url_hint": v.get("url_hint", "")}
+                for k, v in PLATFORMS.items() if k in ENABLED_PLATFORMS
+            ],
             "presets": list(PRESETS.keys()),
             "bitrates": {pl: {pr: _effective_kbps(pl, pr) for pr in PRESETS} for pl in ENABLED_PLATFORMS},
-            "platform": s["platform"], "preset": s["preset"], "mic": s["mic"], "mic_gain": s["mic_gain"], "game_vol": s["game_vol"], "av_offset": s["av_offset"],
+            "platform": s["platform"], "preset": s["preset"], "mic": s["mic"],
+            "mic_device": s.get("mic_device", ""), "mic_gain": s["mic_gain"],
+            "game_vol": s["game_vol"], "av_offset": s["av_offset"],
+            "pause_text": s.get("pause_text") or DEFAULT_PAUSE_TEXT,
             "has_key": {k: bool(v) for k, v in s["keys"].items()},
             "custom_urls": s["custom_urls"],
             "live": live, "reconnecting": self.reconnecting,
             "started_at": self.started_at, "error": self.last_error,
             "mic_muted": self.mic_muted if live else False,
             "paused": self.paused if live else False,
+            "recording": self.recording if live else False,
+            "recording_file": self.recording_file if live else None,
             "mode": self.mode if live else None,
             "live_controls": bool(live and self.mode == "worker"),
             "pause_capable": bool(live and self.mode == "worker" and self.pause_capable),
+            "slate_capable": bool(live and self.mode == "worker" and self.slate_capable),
         }
 
-    async def save_settings(self, platform, preset, mic, mic_gain=50, game_vol=100, av_offset=0):
+    async def save_settings(self, platform, preset, mic, mic_gain=50, game_vol=100, av_offset=0,
+                            mic_device=None, pause_text=None):
         s = _load()
         if platform in ENABLED_PLATFORMS:
             s["platform"] = platform
@@ -498,8 +586,28 @@ class Plugin:
         s["mic_gain"] = max(0, min(100, int(mic_gain)))
         s["game_vol"] = max(0, min(100, int(game_vol)))
         s["av_offset"] = max(-500, min(500, int(av_offset)))
+        if mic_device is not None:
+            s["mic_device"] = str(mic_device).strip()
+        if pause_text is not None:
+            s["pause_text"] = _sanitize_pause_text(pause_text)
         _save(s)
+        if pause_text is not None and self._live() and self.mode == "worker":
+            await self._send_worker_cmd({"cmd": "set_pause_text", "text": s["pause_text"]})
         return True
+
+    async def set_pause_text(self, text):
+        s = _load()
+        s["pause_text"] = _sanitize_pause_text(text)
+        _save(s)
+        if self._live() and self.mode == "worker":
+            await self._send_worker_cmd({"cmd": "set_pause_text", "text": s["pause_text"]})
+        return {"ok": True, "pause_text": s["pause_text"]}
+
+    async def list_audio_devices(self):
+        env = _user_env()
+        game_dev, default_mic = await _resolve_audio(env)
+        mics = await _list_mic_sources(env)
+        return {"mics": mics, "default_sink": game_dev, "default_mic": default_mic}
 
     async def set_stream_key(self, platform, key):
         s = _load()
@@ -516,10 +624,17 @@ class Plugin:
         return await self.set_stream_key(platform, "")
 
     async def set_custom_url(self, platform, url):
+        try:
+            validated = _validate_rtmp_url(url)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         s = _load()
-        s["custom_urls"][platform] = (url or "").strip()
+        if validated:
+            s["custom_urls"][platform] = validated
+        else:
+            s["custom_urls"].pop(platform, None)
         _save(s)
-        return True
+        return {"ok": True}
 
     # ---------- streaming ----------
     async def start_stream(self):
@@ -530,14 +645,23 @@ class Plugin:
         try:
             self.last_error = ""
             self.stopping = False
+            self.reloading = False
+            self.recording = False
+            self.recording_file = None
             s = _load()
             plat = s["platform"] if s["platform"] in ENABLED_PLATFORMS else ENABLED_PLATFORMS[0]
             key = s["keys"].get(plat, "")
-            base = PLATFORMS[plat]["url"] or s["custom_urls"].get(plat, "")
-            if not base:
+            raw_base = PLATFORMS[plat]["url"] or s["custom_urls"].get(plat, "")
+            if not raw_base:
                 return self._fail("No ingest URL set for this platform")
+            try:
+                base = _validate_rtmp_url(raw_base)
+            except ValueError as e:
+                return self._fail(str(e))
             if not key and plat not in ("custom", "rumble"):
                 return self._fail("No stream key set")
+            if key and _UNSAFE_CHARS_RE.search(key):
+                return self._fail("Stream key contains invalid characters or spaces")
             env = _user_env()
             if not shutil.which("gst-launch-1.0"):
                 return self._fail("gst-launch-1.0 not found on this system")
@@ -553,7 +677,9 @@ class Plugin:
             self.mic_muted = False
             self.paused = False
             self.pause_capable = bool(have.get("videobalance"))
-            ctx = {"env": env, "have": have, "s": s, "p": p, "location": location, "base": base, "key": key}
+            self.slate_capable = bool(have.get("videobalance") and have.get("textoverlay"))
+            ctx = {"env": env, "have": have, "s": s, "p": p, "location": location,
+                   "base": base, "key": key, "sink_el": "rtmp2sink", "recording": False}
             try:
                 proc, mode = await self._launch(ctx)
             except RuntimeError as e:
@@ -567,23 +693,90 @@ class Plugin:
         finally:
             self.starting = False
 
+    async def start_recording(self):
+        """Record Game Mode locally to ~/Videos/Deck Live/ without streaming."""
+        if self._live() or self.starting:
+            return {"ok": False, "error": "Already live or recording"}
+        self.starting = True
+        try:
+            self.last_error = ""
+            self.stopping = False
+            self.reloading = False
+            s = _load()
+            env = _user_env()
+            if not shutil.which("gst-launch-1.0"):
+                return self._fail("gst-launch-1.0 not found on this system")
+            p = dict(PRESETS[s["preset"]])
+            have = await _available(env)
+            node = await _find_gamescope_node(env)
+            if node is None:
+                return self._fail(NO_NODE_MSG)
+            home = getattr(decky, "DECKY_USER_HOME", os.path.expanduser("~"))
+            stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+            path = os.path.join(home, "Videos", "Deck Live", f"deck-live-{stamp}.flv")
+            try:
+                _prepare_diag_file(path)
+            except OSError as e:
+                return self._fail(f"Could not create recording file: {e}")
+            self.mic_muted = False
+            self.paused = False
+            self.recording = True
+            self.recording_file = path
+            self.pause_capable = bool(have.get("videobalance"))
+            self.slate_capable = bool(have.get("videobalance") and have.get("textoverlay"))
+            ctx = {"env": env, "have": have, "s": s, "p": p, "location": path,
+                   "base": path, "key": "", "sink_el": "filesink", "recording": True}
+            try:
+                proc, mode = await self._launch(ctx)
+            except RuntimeError as e:
+                self.recording = False
+                self.recording_file = None
+                return self._fail(str(e))
+            self.started_at = time.time()
+            self.reconnecting = 0
+            self.stop_ev = asyncio.Event()
+            self.session = asyncio.get_running_loop().create_task(self._session(proc, mode, ctx))
+            await self._emit_status()
+            return {"ok": True, "file": path}
+        finally:
+            self.starting = False
+
+    async def reload_audio(self):
+        """Hot-swap audio devices (e.g. after plugging in headphones) without ending the stream."""
+        if not self._live():
+            return {"ok": False, "error": "Not currently streaming"}
+        if self.recording:
+            return {"ok": False, "error": "Stop and start a new recording to switch audio devices"}
+        if self.reloading:
+            return {"ok": False, "error": "Audio reload already in progress"}
+        self.reloading = True
+        decky.logger.info("Reloading audio devices mid-stream")
+        if self.proc:
+            await _stop_proc(self.proc, 5)
+        return {"ok": True}
+
     async def _launch(self, ctx):
         """(Re)resolve capture node + audio and spawn the pipeline. Raises RuntimeError."""
         env, s = ctx["env"], ctx["s"]
         latest = _load()
         game_vol = latest.get("game_vol", s["game_vol"])
         mic_gain = latest.get("mic_gain", s["mic_gain"])
+        mic_device = latest.get("mic_device", s.get("mic_device", ""))
+        pause_text = latest.get("pause_text", s.get("pause_text", DEFAULT_PAUSE_TEXT))
+        sink_el = ctx.get("sink_el", "rtmp2sink")
         node = await _find_gamescope_node(env)
         if node is None:
             raise RuntimeError(NO_NODE_MSG)
-        game_dev, mic_dev = await _resolve_audio(env)
+        game_dev, mic_dev = await _resolve_audio(env, preferred_mic=mic_device or None)
         decky.logger.info(f"Audio: game={game_dev} mic={mic_dev if s['mic'] else 'off'}")
         proc, mode, enc = await _spawn(env, dict(
-            have=ctx["have"], node=node, p=ctx["p"], mic=s["mic"], sink_el="rtmp2sink",
+            have=ctx["have"], node=node, p=ctx["p"], mic=s["mic"], sink_el=sink_el,
             location=ctx["location"], game_dev=game_dev, mic_dev=mic_dev, game_vol=game_vol,
             mic_gain=mic_gain, av_offset_ms=s["av_offset"],
-            mic_muted=self.mic_muted, paused=self.paused))
-        decky.logger.info(f"Started ({mode}, encoder {enc}, preset {s['preset']}) -> {ctx['base']}/<redacted>")
+            mic_muted=self.mic_muted, paused=self.paused,
+            allow_pause=True, pause_text=pause_text))
+        dest_log = ctx["location"] if sink_el == "filesink" else f"{ctx['base']}/<redacted>"
+        decky.logger.info(f"Started ({mode}, encoder {enc}, preset {s['preset']}) -> {dest_log}")
         self.proc = proc
         self.mode = mode
         self.health = {"mode": mode}
@@ -598,9 +791,12 @@ class Plugin:
             "reconnecting": self.reconnecting if is_live else 0,
             "mic_muted": self.mic_muted if is_live else False,
             "paused": self.paused if is_live else False,
+            "recording": self.recording if is_live else False,
+            "recording_file": self.recording_file if is_live else None,
             "mode": self.mode if is_live else None,
             "live_controls": bool(is_live and self.mode == "worker"),
             "pause_capable": bool(is_live and self.mode == "worker" and self.pause_capable),
+            "slate_capable": bool(is_live and self.mode == "worker" and self.slate_capable),
         }
 
     async def _emit_status(self):
@@ -683,7 +879,25 @@ class Plugin:
                     else:
                         if self.stopping:
                             break
-                        self.last_error = msg or f"Pipeline exited ({rc})"
+                        if self.reloading:
+                            self.reloading = False
+                            self.proc = None
+                            try:
+                                proc, mode = await self._launch(ctx)
+                                self.last_error = ""
+                                await self._emit_status()
+                                continue
+                            except Exception as e:
+                                proc = None
+                                self.last_error = _redact(str(e), ctx.get("key"))[:300]
+                        elif ctx.get("recording"):
+                            if rc != 0:
+                                self.last_error = msg or f"Recording exited ({rc})"
+                            break
+                        else:
+                            self.last_error = msg or f"Pipeline exited ({rc})"
+                if ctx.get("recording"):
+                    break
                 if time.time() - t0 > 60:  # it had been streaming fine: fresh backoff budget
                     attempts, outage_start = 0, None
                 outage_start = outage_start or time.time()
@@ -716,11 +930,15 @@ class Plugin:
                 await _abandon_proc(self.proc)
             self.proc = None
             self.reconnecting = 0
+            self.reloading = False
             self.started_at = None
             self.mic_muted = False
             self.paused = False
+            self.recording = False
+            self.recording_file = None
             self.mode = None
             self.pause_capable = False
+            self.slate_capable = False
             self.health = {}
             if self.stopping:
                 self.last_error = ""
@@ -761,6 +979,8 @@ class Plugin:
             msg, err = _redact(msg, key), _redact(err, key)
             if self.stopping:
                 decky.logger.info(f"Stream stopped by user (rc={rc})")
+            elif self.reloading:
+                decky.logger.info(f"Pipeline stopped for audio reload (rc={rc})")
             else:
                 decky.logger.error(f"Pipeline exited rc={rc}: {err[-2000:]}")
             return rc, msg[:300]
@@ -810,7 +1030,7 @@ class Plugin:
             return out
         st = _load()
         p = PRESETS[st["preset"]]
-        game_dev, mic_dev = await _resolve_audio(env)
+        game_dev, mic_dev = await _resolve_audio(env, preferred_mic=st.get("mic_device") or None)
         out["game_source"] = game_dev or "@DEFAULT_MONITOR@ (unresolved)"
         out["mic_source"] = (mic_dev or "default (unresolved)") if st["mic"] else "off"
         out["av_offset"] = st["av_offset"]

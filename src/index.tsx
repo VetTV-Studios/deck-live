@@ -16,7 +16,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   FaBroadcastTower,
   FaCheckCircle,
+  FaCircle,
   FaExclamationTriangle,
+  FaHeadphones,
   FaKey,
   FaMicrophone,
   FaMicrophoneSlash,
@@ -25,11 +27,14 @@ import {
   FaSlidersH,
   FaStethoscope,
   FaStop,
+  FaSync,
   FaTrash,
 } from "react-icons/fa";
 import { GameHelpSection, registerGameHelpPrefetch } from "./gamehelp";
 
-type Platform = { id: string; label: string; needs_url: boolean };
+type Platform = { id: string; label: string; needs_url: boolean; url_hint?: string };
+type AudioSource = { id: string; label: string };
+type AudioDevices = { mics: AudioSource[]; default_sink: string | null; default_mic: string | null };
 type State = {
   version?: string;
   platforms: Platform[];
@@ -38,12 +43,16 @@ type State = {
   platform: string;
   preset: string;
   mic: boolean;
+  mic_device?: string;
   mic_gain: number;
   game_vol: number;
   av_offset: number;
+  pause_text?: string;
   has_key: Record<string, boolean>;
   custom_urls: Record<string, string>;
   live: boolean;
+  recording?: boolean;
+  recording_file?: string | null;
   started_at: number | null;
   error: string;
   reconnecting?: number;
@@ -52,6 +61,7 @@ type State = {
   mode?: string | null;
   live_controls?: boolean;
   pause_capable?: boolean;
+  slate_capable?: boolean;
 };
 type Health = {
   mode?: string;
@@ -65,6 +75,8 @@ type Health = {
 };
 type Status = {
   live: boolean;
+  recording?: boolean;
+  recording_file?: string | null;
   started_at: number | null;
   error: string;
   reconnecting?: number;
@@ -73,6 +85,7 @@ type Status = {
   mode?: string | null;
   live_controls?: boolean;
   pause_capable?: boolean;
+  slate_capable?: boolean;
 };
 type Diag = {
   ok: boolean;
@@ -103,11 +116,15 @@ type Diag = {
 type TabId = "stream" | "help" | "setup" | "diag";
 
 const getState = callable<[], State>("get_state");
-const saveSettings = callable<[string, string, boolean, number, number, number], boolean>("save_settings");
+const saveSettings = callable<[string, string, boolean, number, number, number, string?, string?], boolean>("save_settings");
+const setPauseText = callable<[string], { ok: boolean; pause_text: string }>("set_pause_text");
+const listAudioDevices = callable<[], AudioDevices>("list_audio_devices");
 const setStreamKey = callable<[string, string], boolean>("set_stream_key");
 const clearStreamKey = callable<[string], boolean>("clear_stream_key");
-const setCustomUrl = callable<[string, string], boolean>("set_custom_url");
+const setCustomUrl = callable<[string, string], { ok: boolean; error?: string }>("set_custom_url");
 const startStream = callable<[], { ok: boolean; error?: string }>("start_stream");
+const startRecording = callable<[], { ok: boolean; file?: string; error?: string }>("start_recording");
+const reloadAudio = callable<[], { ok: boolean; error?: string }>("reload_audio");
 const stopStream = callable<[], boolean>("stop_stream");
 const setMicMute = callable<[boolean], { ok: boolean; mic_muted?: boolean; error?: string }>("set_mic_mute");
 const setStreamPaused = callable<[boolean], { ok: boolean; paused?: boolean; error?: string }>("set_stream_paused");
@@ -133,6 +150,8 @@ function Content() {
   const [tab, setTab] = useState<TabId>("stream");
   const [keyInput, setKeyInput] = useState("");
   const [urlInput, setUrlInput] = useState("");
+  const [pauseInput, setPauseInput] = useState("STREAM PAUSED — BE RIGHT BACK");
+  const [mics, setMics] = useState<AudioSource[]>([]);
   const [busy, setBusy] = useState(false);
   const [ctrlBusy, setCtrlBusy] = useState(false);
   const [diag, setDiag] = useState<Diag | null>(null);
@@ -141,15 +160,26 @@ function Content() {
   const [now, setNow] = useState(Date.now() / 1000);
   const volTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const loadAudioDevices = async () => {
+    try {
+      const res = await listAudioDevices();
+      setMics(res.mics ?? []);
+    } catch {
+      /* ignore when pactl unavailable */
+    }
+  };
+
   const refresh = async () => {
     const s = await getState();
     setSt(s);
     if (!s.live) setHealth({});
     setUrlInput(s.custom_urls[s.platform] ?? "");
+    setPauseInput(s.pause_text ?? "STREAM PAUSED — BE RIGHT BACK");
   };
 
   useEffect(() => {
     refresh();
+    loadAudioDevices();
     const t = setInterval(() => setNow(Date.now() / 1000), 1000);
     const l = addEventListener<[Status]>("stream_status", (s) => {
       setSt((p) => (p ? { ...p, ...s } : p));
@@ -182,7 +212,16 @@ function Content() {
   const update = async (patch: Partial<State>) => {
     const n = { ...st, ...patch };
     setSt(n);
-    await saveSettings(n.platform, n.preset, n.mic, n.mic_gain, n.game_vol, n.av_offset);
+    await saveSettings(
+      n.platform,
+      n.preset,
+      n.mic,
+      n.mic_gain,
+      n.game_vol,
+      n.av_offset,
+      n.mic_device ?? "",
+      n.pause_text ?? "STREAM PAUSED — BE RIGHT BACK",
+    );
     if (patch.platform) {
       setKeyInput("");
       setUrlInput(n.custom_urls[n.platform] ?? "");
@@ -197,7 +236,16 @@ function Content() {
       if (next.live && next.live_controls) {
         setLiveVolumes(kind === "game" ? value : null, kind === "mic" ? value : null);
       } else {
-        saveSettings(next.platform, next.preset, next.mic, next.mic_gain, next.game_vol, next.av_offset);
+        saveSettings(
+          next.platform,
+          next.preset,
+          next.mic,
+          next.mic_gain,
+          next.game_vol,
+          next.av_offset,
+          next.mic_device ?? "",
+          next.pause_text ?? "STREAM PAUSED — BE RIGHT BACK",
+        );
       }
     }, 90);
   };
@@ -206,12 +254,28 @@ function Content() {
     setBusy(true);
     try {
       if (st.live) {
+        const recFile = st.recording ? st.recording_file : null;
         await stopStream();
         setHealth({});
+        if (recFile) {
+          toaster.toast({ title: "Deck Live", body: `Saved recording: ${recFile.split("/").pop()}` });
+        }
       } else {
         const r = await startStream();
         if (!r.ok) toaster.toast({ title: "Deck Live", body: r.error ?? "Failed to start" });
       }
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartRecording = async () => {
+    setBusy(true);
+    try {
+      const r = await startRecording();
+      if (!r.ok) toaster.toast({ title: "Deck Live", body: r.error ?? "Failed to record" });
+      else if (r.file) toaster.toast({ title: "Deck Live", body: `Recording to ${r.file.split("/").pop()}` });
       await refresh();
     } finally {
       setBusy(false);
@@ -238,13 +302,34 @@ function Content() {
     }
   };
 
+  const handleReloadAudio = async () => {
+    setCtrlBusy(true);
+    try {
+      const r = await reloadAudio();
+      if (!r.ok && r.error) toaster.toast({ title: "Deck Live", body: r.error });
+      else toaster.toast({ title: "Deck Live", body: "Reloaded audio devices" });
+    } finally {
+      setCtrlBusy(false);
+    }
+  };
+
   const statusTone = st.live
     ? st.reconnecting
       ? { bg: "rgba(255, 176, 32, 0.16)", border: "rgba(255, 176, 32, 0.55)", dot: "#ffb020", label: `RECONNECTING (${st.reconnecting})` }
       : st.paused
-      ? { bg: "rgba(255, 176, 32, 0.16)", border: "rgba(255, 176, 32, 0.55)", dot: "#ffb020", label: "PAUSED · PRIVACY" }
+      ? { bg: "rgba(255, 176, 32, 0.16)", border: "rgba(255, 176, 32, 0.55)", dot: "#ffb020", label: st.slate_capable ? "PAUSED · BRB SLATE" : "PAUSED · PRIVACY" }
+      : st.recording
+      ? { bg: "rgba(255, 114, 67, 0.18)", border: "rgba(255, 114, 67, 0.6)", dot: "#ff7243", label: "RECORDING LOCAL" }
       : { bg: "rgba(255, 59, 92, 0.16)", border: "rgba(255, 59, 92, 0.6)", dot: "#ff3b5c", label: "LIVE ON AIR" }
     : { bg: "rgba(255, 255, 255, 0.05)", border: "rgba(255, 255, 255, 0.12)", dot: "#7c8ea6", label: "OFFLINE" };
+
+  const micOptions = [
+    { data: "", label: "Auto (System Default)" },
+    ...mics.map((m) => ({ data: m.id, label: m.label })),
+  ];
+  if (st.mic_device && !micOptions.some((o) => o.data === st.mic_device)) {
+    micOptions.push({ data: st.mic_device, label: `${st.mic_device} (saved)` });
+  }
 
   return (
     <>
@@ -285,7 +370,7 @@ function Content() {
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8, fontSize: 10.5, color: "#9eb3cc" }}>
               <span style={{ background: "rgba(20, 212, 180, 0.12)", color: "#43ecd0", padding: "2px 6px", borderRadius: 5, fontWeight: 600 }}>
-                {plat?.label ?? st.platform} · {st.preset}
+                {st.recording ? "Local FLV" : plat?.label ?? st.platform} · {st.preset}
               </span>
               <span style={{ background: "rgba(255, 255, 255, 0.06)", padding: "2px 6px", borderRadius: 5 }}>
                 {effectiveKbps}k CBR
@@ -307,16 +392,26 @@ function Content() {
               {!st.live && (
                 <span
                   style={{
-                    background: st.has_key[st.platform] ? "rgba(46, 204, 113, 0.14)" : "rgba(255, 176, 32, 0.14)",
-                    color: st.has_key[st.platform] ? "#6ee7a8" : "#ffc252",
+                    background: st.has_key[st.platform] || st.platform === "custom" || st.platform === "rumble"
+                      ? "rgba(46, 204, 113, 0.14)"
+                      : "rgba(255, 176, 32, 0.14)",
+                    color: st.has_key[st.platform] || st.platform === "custom" || st.platform === "rumble"
+                      ? "#6ee7a8"
+                      : "#ffc252",
                     padding: "2px 6px",
                     borderRadius: 5,
                   }}
                 >
-                  {st.has_key[st.platform] ? "Key Ready" : "No Key"}
+                  {st.has_key[st.platform] ? "Key Ready" : st.platform === "custom" || st.platform === "rumble" ? "URL Mode" : "No Key"}
                 </span>
               )}
             </div>
+
+            {st.live && st.recording && st.recording_file && (
+              <div style={{ marginTop: 6, fontSize: 10, color: "#9eb3cc", wordBreak: "break-all" }}>
+                File: {st.recording_file.split("/").pop()}
+              </div>
+            )}
 
             {st.live && (
               <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(255, 255, 255, 0.08)" }}>
@@ -378,10 +473,21 @@ function Content() {
           <ButtonItem layout="below" disabled={busy} onClick={toggleLive}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontWeight: 700 }}>
               {st.live ? <FaStop /> : <FaBroadcastTower />}
-              {busy ? "Working…" : st.live ? "Stop Stream" : "Go Live"}
+              {busy ? "Working…" : st.live ? (st.recording ? "Stop Recording" : "Stop Stream") : "Go Live"}
             </span>
           </ButtonItem>
         </PanelSectionRow>
+
+        {!st.live && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={busy} onClick={handleStartRecording}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <FaCircle style={{ color: "#ff7243", fontSize: 10 }} />
+                Record Locally (~/Videos)
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
 
         {st.live && st.live_controls && (
           <>
@@ -390,10 +496,12 @@ function Content() {
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
                   {st.paused ? <FaPlay /> : <FaPause />}
                   {st.paused
-                    ? "Resume Stream"
+                    ? "Resume"
+                    : st.slate_capable
+                    ? "Pause (BRB Slate + Mute)"
                     : st.pause_capable
-                    ? "Pause Stream (Privacy Blackout)"
-                    : "Pause Stream (Mute Audio)"}
+                    ? "Pause (Privacy Blackout)"
+                    : "Pause (Mute Audio)"}
                 </span>
               </ButtonItem>
             </PanelSectionRow>
@@ -408,6 +516,17 @@ function Content() {
               </PanelSectionRow>
             )}
           </>
+        )}
+
+        {st.live && !st.recording && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={ctrlBusy} onClick={handleReloadAudio}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <FaHeadphones />
+                Reload Audio (Headphone Hot-Swap)
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
         )}
 
         {st.live && !st.live_controls && (
@@ -478,6 +597,26 @@ function Content() {
               onChange={(v) => update({ mic: v })}
             />
           </PanelSectionRow>
+          {st.mic && (
+            <>
+              <PanelSectionRow>
+                <DropdownItem
+                  label="Microphone input"
+                  disabled={st.live}
+                  rgOptions={micOptions}
+                  selectedOption={st.mic_device ?? ""}
+                  onChange={(o) => update({ mic_device: o.data })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <ButtonItem layout="below" disabled={st.live} onClick={loadAudioDevices}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <FaSync /> Refresh Microphones ({mics.length})
+                  </span>
+                </ButtonItem>
+              </PanelSectionRow>
+            </>
+          )}
           <PanelSectionRow>
             <SliderField
               label="Game volume"
@@ -518,6 +657,18 @@ function Content() {
               onChange={(v) => update({ av_offset: v })}
             />
           </PanelSectionRow>
+          <PanelSectionRow>
+            <TextField
+              label="BRB pause slate message"
+              value={pauseInput}
+              onChange={(e) => setPauseInput(e.target.value)}
+              onBlur={async () => {
+                const r = await setPauseText(pauseInput);
+                if (r.ok) setPauseInput(r.pause_text);
+                await refresh();
+              }}
+            />
+          </PanelSectionRow>
         </PanelSection>
       )}
 
@@ -537,11 +688,16 @@ function Content() {
           {plat?.needs_url && (
             <PanelSectionRow>
               <TextField
-                label="Server URL"
+                label="Server URL (rtmp:// or rtmps://)"
+                description={plat.url_hint ? `Example: ${plat.url_hint}` : undefined}
                 value={urlInput}
                 disabled={st.live}
                 onChange={(e) => setUrlInput(e.target.value)}
-                onBlur={() => setCustomUrl(st.platform, urlInput).then(refresh)}
+                onBlur={async () => {
+                  const r = await setCustomUrl(st.platform, urlInput);
+                  if (!r.ok && r.error) toaster.toast({ title: "Deck Live", body: r.error });
+                  await refresh();
+                }}
               />
             </PanelSectionRow>
           )}
@@ -609,7 +765,7 @@ function Content() {
       {tab === "diag" && (
         <PanelSection title="Diagnostics">
           <PanelSectionRow>
-            <Field label="Plugin version" description={`Deck Live ${st.version ?? "2.1.0"} · VetTV Studios`} />
+            <Field label="Plugin version" description={`Deck Live ${st.version ?? "2.2.0"} · VetTV Studios`} />
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem
@@ -711,7 +867,7 @@ function Content() {
           <PanelSectionRow>
             <div style={{ display: "flex", gap: 10, fontSize: 10.5, color: "#8b9cb3", alignItems: "center" }}>
               <FaSlidersH />
-              <span>Use Audio tab to tune volumes &amp; A/V sync; Help tab for game guides.</span>
+              <span>Use Audio tab for mic picker &amp; BRB slate; Setup tab for Kick, Rumble &amp; Custom RTMP.</span>
             </div>
           </PanelSectionRow>
         </PanelSection>

@@ -4,15 +4,15 @@
 
 # Deck Live
 
-**Stream SteamOS, Bazzite, and CachyOS Game Mode directly to YouTube & Twitch from the Decky Loader Quick Access menu — with hardware VA-API H.264, live mic mute, privacy pause, and in-overlay Game Help.**
+**Stream SteamOS, Bazzite, and CachyOS Game Mode directly to YouTube, Twitch, Kick, Rumble, or Custom RTMP(S) — or record locally — from the Decky Loader Quick Access menu, with hardware VA-API H.264, mic picker, headphone hot-swap, live mic mute, BRB pause slate, and in-overlay Game Help.**
 
 [![Release](https://img.shields.io/github/v/release/VetTV-Studios/deck-live?style=flat-square&color=14d4b4&label=release)](https://github.com/VetTV-Studios/deck-live/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/VetTV-Studios/deck-live/ci.yml?style=flat-square&label=CI)](https://github.com/VetTV-Studios/deck-live/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/site-vettv--studios.github.io%2Fdeck--live-14d4b4?style=flat-square)](https://vettv-studios.github.io/deck-live/)
+[![Azure Pipelines](https://img.shields.io/badge/CI-Azure%20Pipelines-0078D7?style=flat-square&logo=azurepipelines&logoColor=white)](azure-pipelines.yml)
+[![Website](https://img.shields.io/badge/site-vettvstudios.com%2Fdeck--live-14d4b4?style=flat-square)](https://www.vettvstudios.com/deck-live)
 [![Decky API](https://img.shields.io/badge/Decky%20API-v1-5b6eae?style=flat-square)](https://decky.xyz)
 [![License](https://img.shields.io/github/license/VetTV-Studios/deck-live?style=flat-square)](LICENSE)
 
-[**Website & Interactive Demo**](https://vettv-studios.github.io/deck-live/) · [**Latest Release**](https://github.com/VetTV-Studios/deck-live/releases/latest) · [**Changelog**](CHANGELOG.md) · [**Privacy Policy**](https://vettv-studios.github.io/deck-live/privacy/) · [**Report an Issue**](https://github.com/VetTV-Studios/deck-live/issues)
+[**Official Product Page**](https://www.vettvstudios.com/deck-live) · [**Latest Release**](https://github.com/VetTV-Studios/deck-live/releases/latest) · [**Changelog**](CHANGELOG.md) · [**Privacy Policy**](https://www.vettvstudios.com/deck-live/privacy) · [**Report an Issue**](https://github.com/VetTV-Studios/deck-live/issues)
 
 </div>
 
@@ -20,8 +20,9 @@
 
 ## Highlights
 
-- **Stream straight from Game Mode** — Go live to **YouTube** (RTMPS) or **Twitch** without switching to Desktop Mode.
-- **Live Mic Mute & Privacy Stream Pause** *(new in v2.1.0)* — Mute your microphone or pause the stream (solid black video + muted game & mic audio) mid-broadcast without dropping RTMP. Adjust game volume and mic gain live. Mute and pause state are preserved across auto-reconnects.
+- **Stream or Record straight from Game Mode** — Go live to **YouTube**, **Twitch**, **Kick**, **Rumble**, or any **Custom RTMP(S)** server — or tap **Record Locally** to save hardware-encoded FLV clips directly to `~/Videos/Deck Live/` without a stream key.
+- **Live Mic Mute & Branded BRB Pause Slate** — Mute your microphone or pause the stream (solid black video + customizable `"STREAM PAUSED — BE RIGHT BACK"` slate + muted game & mic audio) mid-broadcast without dropping RTMP. Adjust game volume and mic gain live, and keep mute/pause intact across auto-reconnects.
+- **Microphone Picker & Headphone Hot-Swap** *(new in v2.2.0)* — Pick between built-in, USB-C, or Bluetooth headset mics right in the Audio tab, and tap **Reload Audio** mid-stream after plugging in headphones without losing session uptime.
 - **Hardware VA-API H.264** — GPU scaling (`vapostproc`, aspect-safe letterboxing) + CBR encoding (`vah264enc`), automatically falling back through `vaapih264enc` → `openh264enc` → `x264enc`. Presets: `720p30`, `720p60`, `1080p30`, **`1080p60` (default)**, and `1200p60 (16:10)`.
 - **Tabbed Quick Access Console UI** *(new in v2.1.0)* — Always-on-top status card with live FPS / kbps / dropped telemetry tiles and instant live controls, paired with 4 focused tabs (`Audio`, `Help`, `Setup`, `Diag`) designed for gamepad navigation.
 - **Audio Mix & A/V Sync** — Captures game audio from the default sink monitor plus an optional microphone with WebRTC noise suppression (`webrtcdsp`), live game/mic volume sliders, and tunable A/V sync offset (−500…+500 ms; default −160 ms).
@@ -136,9 +137,10 @@ Audio: pulsesrc(<default sink>.monitor) → gamevol (live vol/mute)
 | Platform | Ingest Endpoint |
 |---|---|
 | **YouTube** | `rtmps://a.rtmps.youtube.com:443/live2` |
-| **Twitch** | `rtmp://ingest.global-contribute.live-video.net/app` |
-
-Kick, Facebook, and Rumble endpoints can be re-enabled via `PLATFORMS` and `ENABLED_PLATFORMS` in `main.py`.
+| **Twitch** | `rtmp://ingest.global-contribute.live-video.net/app` (6000 kbps CBR cap) |
+| **Kick** | User-supplied RTMPS ingest URL (8000 kbps CBR cap) |
+| **Rumble** | User-supplied RTMP ingest URL |
+| **Custom RTMP(S)** | Any validated `rtmp://` or `rtmps://` ingest URL |
 
 ---
 
@@ -162,7 +164,7 @@ pnpm test           # runs Python unit suite
 node --experimental-strip-types --test tests/search-game.test.ts
 ```
 
-CI runs frontend build, TypeScript tests, Python + GStreamer unit tests, and `shellcheck` on every push and pull request.
+CI runs on **Azure Pipelines** (`azure-pipelines.yml`) for frontend build, TypeScript tests, Python + GStreamer unit tests, `shellcheck`, and verified `deck-live.zip` artifact packaging.
 
 ## License
 

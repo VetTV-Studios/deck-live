@@ -59,6 +59,9 @@ def _apply_video():
     if vbal:
         vbal.set_property("brightness", -1.0 if ctrl["paused"] else 0.0)
         vbal.set_property("contrast", 0.0 if ctrl["paused"] else 1.0)
+    ptxt = pipe.get_by_name("pausetxt")
+    if ptxt:
+        ptxt.set_property("silent", not ctrl["paused"])
 
 
 def _handle_cmd(cmd):
@@ -72,6 +75,10 @@ def _handle_cmd(cmd):
         ctrl["paused"] = bool(cmd.get("paused"))
         _apply_video()
         _apply_audio()
+    elif kind == "set_pause_text":
+        ptxt = pipe.get_by_name("pausetxt")
+        if ptxt:
+            ptxt.set_property("text", str(cmd.get("text") or "STREAM PAUSED — BE RIGHT BACK")[:80])
     elif kind == "set_game_vol":
         gvol = pipe.get_by_name("gamevol")
         if gvol:

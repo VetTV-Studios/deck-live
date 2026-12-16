@@ -1,0 +1,105 @@
+# Azure Pipelines CI/CD for Deck Live (Decky Loader Plugin)
+# Runs frontend build + TS tests, Python + GStreamer unit suite, shellcheck,
+# and packages verified deck-live.zip release artifacts without GitHub Actions.
+
+trigger:
+  branches:
+    include:
+      - main
+  tags:
+    include:
+      - v*
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+stages:
+  - stage: CI
+    displayName: 'Build, Lint & Test'
+    jobs:
+      - job: Frontend
+        displayName: 'Frontend Build & TS Tests'
+        steps:
+          - checkout: self
+          - task: NodeTool@0
+            displayName: 'Use Node.js 22'
+            inputs:
+              versionSpec: '22.x'
+          - script: |
+              corepack enable
+              corepack prepare pnpm@9 --activate
+              pnpm install --frozen-lockfile
+              pnpm exec tsc --noEmit --skipLibCheck
+              pnpm build
+              node --experimental-strip-types --test tests/search-game.test.ts
+            displayName: 'Install, typecheck, build, and run TS unit tests'
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish dist/index.js artifact'
+            inputs:
+              targetPath: 'dist'
+              artifact: 'frontend-dist'
+
+      - job: Python_GStreamer
+        displayName: 'Python & GStreamer Unit Tests'
+        steps:
+          - checkout: self
+          - script: |
+              sudo apt-get update
+              sudo apt-get install -y \
+                python3 python3-gi gir1.2-gstreamer-1.0 \
+                gstreamer1.0-tools gstreamer1.0-plugins-base \
+                gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+                gstreamer1.0-libav
+            displayName: 'Install Python GStreamer runtime'
+          - script: |
+              python3 -m unittest discover -s tests -v
+            displayName: 'Run Python unit test suite'
+
+      - job: Shell
+        displayName: 'ShellCheck Scripts'
+        steps:
+          - checkout: self
+          - script: |
+              sudo apt-get update
+              sudo apt-get install -y shellcheck
+              shellcheck -S warning install.sh uninstall.sh package.sh
+            displayName: 'Lint install.sh, uninstall.sh, and package.sh'
+
+  - stage: Package
+    displayName: 'Package Release ZIP'
+    dependsOn: CI
+    condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), startsWith(variables['Build.SourceBranch'], 'refs/tags/v')))
+    jobs:
+      - job: BuildZip
+        displayName: 'Build & Verify deck-live.zip'
+        steps:
+          - checkout: self
+          - task: DownloadPipelineArtifact@2
+            displayName: 'Download built frontend bundle'
+            inputs:
+              artifact: 'frontend-dist'
+              path: 'dist'
+          - script: |
+              set -euo pipefail
+              chmod +x package.sh install.sh
+              ./package.sh
+              ./install.sh --check-zip deck-live.zip
+              mkdir -p "$(Build.ArtifactStagingDirectory)"
+              cp deck-live.zip "$(Build.ArtifactStagingDirectory)/deck-live.zip"
+              if [[ "$(Build.SourceBranch)" == refs/tags/v* ]]; then
+                TAG="${Build.SourceBranch#refs/tags/}"
+                cp deck-live.zip "$(Build.ArtifactStagingDirectory)/deck-live-${TAG}.zip"
+              fi
+              ls -lh "$(Build.ArtifactStagingDirectory)"
+            displayName: 'Package and verify release zip layout'
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish release ZIP artifact'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'deck-live-release'
+              publishLocation: 'Container'
