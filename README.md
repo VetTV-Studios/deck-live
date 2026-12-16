@@ -7,7 +7,7 @@
 **Stream SteamOS, Bazzite, and CachyOS Game Mode directly to YouTube, Twitch, Kick, Rumble, or Custom RTMP(S) — or record locally — from the Decky Loader Quick Access menu, with hardware VA-API H.264, mic picker, headphone hot-swap, live mic mute, BRB pause slate, and in-overlay Game Help.**
 
 [![Release](https://img.shields.io/github/v/release/VetTV-Studios/deck-live?style=flat-square&color=14d4b4&label=release)](https://github.com/VetTV-Studios/deck-live/releases/latest)
-[![Azure Pipelines](https://img.shields.io/badge/CI-Azure%20Pipelines-0078D7?style=flat-square&logo=azurepipelines&logoColor=white)](azure-pipelines.yml)
+[![Build Status](https://dev.azure.com/vet0298/VetTV-Studios/_apis/build/status%2FVetTV-Studios.deck-live?branchName=main)](https://dev.azure.com/vet0298/VetTV-Studios/_build/latest?definitionId=3&branchName=main)
 [![Website](https://img.shields.io/badge/site-vettvstudios.com%2Fdeck--live-14d4b4?style=flat-square)](https://www.vettvstudios.com/deck-live)
 [![Decky API](https://img.shields.io/badge/Decky%20API-v1-5b6eae?style=flat-square)](https://decky.xyz)
 [![License](https://img.shields.io/github/license/VetTV-Studios/deck-live?style=flat-square)](LICENSE)
