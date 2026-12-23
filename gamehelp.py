@@ -31,10 +31,10 @@ QUOTA_GUARD = 90          # hard stop below Google's default 100 search.list cal
 MAX_RESULTS = 15
 SHOW = 8
 # Pinned zipapp. SHA256 is the "yt-dlp" line of the release's published SHA2-256SUMS
-# (https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/SHA2-256SUMS).
+# (https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/SHA2-256SUMS).
 # A download that does not match is deleted and never executed. A yt-dlp already on PATH is preferred.
-YTDLP_VERSION = "2026.08.19"
-YTDLP_SHA256 = "1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6"
+YTDLP_VERSION = "2026.12.12"
+YTDLP_SHA256 = "64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf"
 YTDLP_URL = f"https://github.com/yt-dlp/yt-dlp/releases/download/{YTDLP_VERSION}/yt-dlp"
 
 TOPICS = {
@@ -128,6 +128,11 @@ class GameHelp:
         with self._db() as db:
             db.execute("CREATE TABLE IF NOT EXISTS cache (k TEXT PRIMARY KEY, ts REAL, provider TEXT, data TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS quota (day TEXT PRIMARY KEY, calls INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS recent_games (name TEXT PRIMARY KEY, appid TEXT, last_seen REAL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS saved_videos "
+                "(id TEXT PRIMARY KEY, game TEXT, title TEXT, channel TEXT, duration INTEGER, views INTEGER, saved_at REAL)"
+            )
 
     @contextlib.contextmanager
     def _db(self):
@@ -158,6 +163,70 @@ class GameHelp:
             db.execute("DELETE FROM cache")
         return True
 
+    def record_recent_game(self, name, appid=""):
+        cleaned = (name or "").strip()
+        if not cleaned:
+            return
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO recent_games VALUES (?,?,?)", (cleaned, str(appid or ""), time.time()))
+            db.execute(
+                "DELETE FROM recent_games WHERE name NOT IN "
+                "(SELECT name FROM recent_games ORDER BY last_seen DESC LIMIT 12)"
+            )
+
+    def recent_games(self, limit=8):
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT name, appid, last_seen FROM recent_games ORDER BY last_seen DESC LIMIT ?",
+                (max(1, min(20, int(limit))),),
+            ).fetchall()
+        return [{"name": r[0], "appid": r[1], "last_seen": r[2]} for r in rows]
+
+    def save_video(self, video_id, game, title, channel="", duration=None, views=None):
+        vid = str(video_id or "").strip()
+        if not vid:
+            return False
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO saved_videos VALUES (?,?,?,?,?,?,?)",
+                (vid, (game or "").strip(), (title or "").strip(), (channel or "").strip(),
+                 int(duration) if duration is not None else None,
+                 int(views) if views is not None else None,
+                 time.time()),
+            )
+        return True
+
+    def unsave_video(self, video_id):
+        with self._db() as db:
+            db.execute("DELETE FROM saved_videos WHERE id=?", (str(video_id or "").strip(),))
+        return True
+
+    def is_saved(self, video_id):
+        with self._db() as db:
+            row = db.execute("SELECT 1 FROM saved_videos WHERE id=?", (str(video_id or "").strip(),)).fetchone()
+        return bool(row)
+
+    def saved_videos(self, game=None, limit=25):
+        g = (game or "").strip()
+        with self._db() as db:
+            if g:
+                rows = db.execute(
+                    "SELECT id, game, title, channel, duration, views, saved_at FROM saved_videos "
+                    "WHERE LOWER(game)=LOWER(?) ORDER BY saved_at DESC LIMIT ?",
+                    (g, max(1, min(50, int(limit)))),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT id, game, title, channel, duration, views, saved_at FROM saved_videos "
+                    "ORDER BY saved_at DESC LIMIT ?",
+                    (max(1, min(50, int(limit))),),
+                ).fetchall()
+        return [
+            {"id": r[0], "game": r[1], "title": r[2], "channel": r[3],
+             "duration": r[4], "views": r[5], "saved_at": r[6], "saved": True}
+            for r in rows
+        ]
+
     def quota_used(self):
         with self._db() as db:
             row = db.execute("SELECT calls FROM quota WHERE day=?", (pt_day(),)).fetchone()
@@ -178,7 +247,7 @@ class GameHelp:
 
     # ---------- providers ----------
     def _http_json(self, url):
-        req = urllib.request.Request(url, headers={"User-Agent": "DeckLive-GameHelp/2.1"})
+        req = urllib.request.Request(url, headers={"User-Agent": "DeckLive-GameHelp/2.3"})
         try:
             with urllib.request.urlopen(req, timeout=8, context=_ssl_ctx()) as r:
                 return json.loads(r.read().decode())
@@ -308,6 +377,8 @@ class GameHelp:
 
     # ---------- public ----------
     async def search(self, game, topic="walkthrough", extra="", api_key="", pin_channel="", refresh=False):
+        if game:
+            self.record_recent_game(game)
         q = build_query(game, topic, extra)
         k = q.lower()
         loop = asyncio.get_event_loop()

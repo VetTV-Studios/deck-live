@@ -7,7 +7,7 @@ Deck Live is ready to submit to the [Decky Plugin Database](https://github.com/S
 - [x] Public repository
 - [x] `LICENSE` (BSD-3-Clause + template copyright)
 - [x] `plugin.json` with `api_version: 1` and `publish` (`tags`, `description`, **PNG** `image`)
-- [x] `package.json` version bumped (`2.2.0`); `pnpm-lock.yaml` lockfileVersion `9.0`
+- [x] `package.json` version bumped (`2.3.0`); `pnpm-lock.yaml` lockfileVersion `9.0`
 - [x] No unused `backend/`, `defaults/`, or empty assets; `assets/icon.png` is the store image
 - [x] No root flag; Python Decky backend + React frontend only
 - [x] No LLM features
@@ -17,7 +17,7 @@ Deck Live is ready to submit to the [Decky Plugin Database](https://github.com/S
 
 ## Submit / update
 
-1. Tag and publish a GitHub release (`v2.2.0`) with `deck-live.zip` from `./package.sh`.
+1. Tag and publish a GitHub release (`v2.3.0`) with `deck-live.zip` from `./package.sh`.
 2. Fork `SteamDeckHomebrew/decky-plugin-database`.
 3. Add submodule: `git submodule add https://github.com/VetTV-Studios/deck-live.git "plugins/Deck Live"` (or update the existing submodule to the release commit).
 4. Open a PR against the plugin database. Use the PR template; answer the custom-backend checklist (**No** custom backend / **No** statically linked binary).
@@ -37,4 +37,4 @@ Zip layout: `Deck Live/{dist/index.js, main.py, gst_worker.py, gst_launch_worker
 
 - Stream keys and optional YouTube API keys stay in `settings.json` mode `0600`; never logged; never on argv for live RTMP (stdin to worker / protected gst-launch runner).
 - Game Help calls `youtube.googleapis.com` and may download yt-dlp from GitHub releases when the user opts in. Network work is off the streaming event loop.
-- Chat / Crowd features are **not** in 2.2.0 (see draft `feature/chat-core` for a future major).
+- Chat / Crowd features are **not** in 2.3.0 (see draft `feature/chat-core` for a future major).

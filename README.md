@@ -21,7 +21,9 @@
 ## Highlights
 
 - **Stream or Record straight from Game Mode** — Go live to **YouTube**, **Twitch**, **Kick**, **Rumble**, or any **Custom RTMP(S)** server — or tap **Record Locally** to save hardware-encoded FLV clips directly to `~/Videos/Deck Live/` without a stream key.
-- **Live Mic Mute & Branded BRB Pause Slate** — Mute your microphone or pause the stream (solid black video + customizable `"STREAM PAUSED — BE RIGHT BACK"` slate + muted game & mic audio) mid-broadcast without dropping RTMP. Adjust game volume and mic gain live, and keep mute/pause intact across auto-reconnects.
+- **Live Mic Mute (PyGObject + SteamOS `pactl`) & Branded BRB Pause Slate** *(SteamOS parity in v2.3.0)* — Mute your microphone live on both PyGObject (Bazzite/CachyOS) and stock SteamOS (`gst-launch` mode via per-stream `pactl` source-output mute, never touching Discord/Steam chat). Pause with a customizable `"STREAM PAUSED — BE RIGHT BACK"` slate without dropping RTMP.
+- **In-Game Health Alerts & Smart Diagnostics Preflight** *(new in v2.3.0)* — Optional toast notifications for drops, reconnects, and sustained stalls; 20-second Diagnostics now measures RTMP(S) ingest TCP/TLS reachability & RTT and offers 1-tap preset recommendations.
+- **Game Help Bookmarks & Recent Games** *(new in v2.3.0)* — Save favorite guides permanently, browse guides for recently played games even from the Home screen, and install the latest SHA256-verified `yt-dlp 2026.12.12`.
 - **Microphone Picker & Headphone Hot-Swap** *(new in v2.2.0)* — Pick between built-in, USB-C, or Bluetooth headset mics right in the Audio tab, and tap **Reload Audio** mid-stream after plugging in headphones without losing session uptime.
 - **Hardware VA-API H.264** — GPU scaling (`vapostproc`, aspect-safe letterboxing) + CBR encoding (`vah264enc`), automatically falling back through `vaapih264enc` → `openh264enc` → `x264enc`. Presets: `720p30`, `720p60`, `1080p30`, **`1080p60` (default)**, and `1200p60 (16:10)`.
 - **Tabbed Quick Access Console UI** *(new in v2.1.0)* — Always-on-top status card with live FPS / kbps / dropped telemetry tiles and instant live controls, paired with 4 focused tabs (`Audio`, `Help`, `Setup`, `Diag`) designed for gamepad navigation.
@@ -117,7 +119,7 @@ Audio: pulsesrc(<default sink>.monitor) → gamevol (live vol/mute)
 
 **Game Help (`gamehelp.py`)** runs off the streaming event loop:
 - **YouTube API key (optional):** Stored locally (`mode 0600`), guarded at 90 search calls/day (Pacific Time) before seamlessly falling back to no-key mode.
-- **No-key mode:** Prefers system `yt-dlp` on `PATH`, or offers a user-initiated download of pinned `yt-dlp 2026.08.19` kept only when its SHA256 matches the published release checksum.
+- **No-key mode:** Prefers system `yt-dlp` on `PATH`, or offers a user-initiated download of pinned `yt-dlp 2026.12.12` kept only when its SHA256 matches the published release checksum.
 - **Caching:** 7-day SQLite cache per normalized query; serves stale cache with an `OFFLINE` badge when disconnected; clearable in settings.
 - **Pinned channel:** Defaults to VetTV Handheld (`UCTf3fhasLYzcP4LmSOd6mIw`); customizable or clearable in settings.
 
@@ -147,7 +149,7 @@ Audio: pulsesrc(<default sink>.monitor) → gamevol (live vol/mute)
 ## Known Limitations
 
 - Single destination at a time (no multistreaming).
-- Live mic mute, privacy pause, mid-stream volume sliders, and live FPS/kbps telemetry require PyGObject (`python3-gobject`).
+- Privacy pause slate, mid-stream volume sliders, and live FPS/kbps telemetry require PyGObject (`python3-gobject`). Live mic mute works on both PyGObject and stock SteamOS (`gst-launch` mode via `pactl`).
 - Changing the system audio output (e.g., plugging in headphones) mid-stream continues capturing the previous sink until reconnect or restart.
 - Static screens in Gamescope produce duplicated frames from `videorate` by design to maintain constant frame rate.
 - No automatic bitrate adaptation; choose 720p on constrained uplinks.

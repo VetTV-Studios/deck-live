@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.0 — 2026-12-23
+- **SteamOS (`gst-launch` Mode) Live Mic Mute**: Stock SteamOS handhelds without PyGObject can now mute/unmute the microphone mid-stream via `pactl set-source-output-mute` targeting only Deck Live's mic stream (never muting game audio `.monitor` or Discord/Steam voice chat). Mute state is re-applied cleanly after auto-reconnect.
+- **In-Game Stream Health Alerts**: Optional Decky toast notifications on unexpected stream drops, successful reconnects, reconnect timeouts, and sustained frame stalls (2+ consecutive ticks with 30 s cooldown so toasts never spam). Toggleable in the **Setup** tab.
+- **Diagnostics Ingest Preflight & Preset Recommendations**: **Run Diagnostics** now checks TCP/TLS reachability and RTT (ms) to the active RTMP(S) ingest host without leaking any stream key, and displays an automatic preset recommendation with a 1-tap **Apply Recommended Preset** button when a change is suggested.
+- **Game Help Bookmarks, Recent Games & Fresh `yt-dlp` Pin**:
+  - Bookmark favorite boss guides and handheld settings in a persistent **Saved Guides** view.
+  - Browse **Recent Games** history right from the Steam Home screen without launching the game first.
+  - Bumped the checksum-verified pinned `yt-dlp` zipapp to **2026.12.12**.
+
 ## 2.2.0 — 2026-12-16
 - **Multi-Platform & Custom RTMP(S)**: Added first-class **Kick** (8000 kbps CBR cap), **Rumble**, and **Custom RTMP(S)** destinations alongside YouTube and Twitch, with strict RTMP(S) URL validation and full stream-key/URL redaction.
 - **Microphone Input Picker**: Enumerates real PipeWire/PulseAudio microphones (`list_audio_devices`, excluding `.monitor` devices) so you can choose between headset, USB-C, and built-in mics right inside the Audio tab.

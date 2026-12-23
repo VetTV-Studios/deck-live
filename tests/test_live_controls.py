@@ -122,13 +122,14 @@ class LiveControlMethods(unittest.TestCase):
             {"cmd": "set_paused", "paused": False},
         ])
 
-    def test_gst_launch_mode_rejects_live_mute_and_pause(self):
+    def test_gst_launch_mode_rejects_live_pause_and_requires_pactl_for_mute(self):
         plugin = self._live_plugin("gst-launch")
-        r1 = run(plugin.set_mic_mute(True))
+        with mock.patch.object(m.shutil, "which", return_value=None):
+            r1 = run(plugin.set_mic_mute(True))
         r2 = run(plugin.set_stream_paused(True))
         self.assertFalse(r1["ok"])
         self.assertFalse(r2["ok"])
-        self.assertIn("PyGObject", r1["error"])
+        self.assertIn("pactl", r1["error"])
         self.assertIn("PyGObject", r2["error"])
 
     def test_clear_stream_key_removes_saved_key(self):

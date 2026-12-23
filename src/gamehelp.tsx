@@ -13,10 +13,20 @@ import {
 } from "@decky/ui";
 import { callable, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
-import { FaGamepad, FaSearch, FaSync, FaTrash } from "react-icons/fa";
+import { FaBookmark, FaGamepad, FaHistory, FaRegBookmark, FaSearch, FaSync, FaTrash } from "react-icons/fa";
 import { resolveSearchGame, type RunningGame } from "./searchGame";
 
-type Item = { id: string; title: string; channel: string; duration?: number | null; views?: number | null; pinned?: boolean };
+type Item = {
+  id: string;
+  title: string;
+  channel: string;
+  duration?: number | null;
+  views?: number | null;
+  pinned?: boolean;
+  game?: string;
+  saved?: boolean;
+};
+type RecentGame = { name: string; appid: string; last_seen: number };
 type Result = {
   query?: string;
   provider: string | null;
@@ -47,6 +57,9 @@ const ghSetApiKey = callable<[string], boolean>("gh_set_api_key");
 export const ghSearch = callable<[string, string, string, boolean], Result>("gh_search");
 const ghInstallYtdlp = callable<[], { ok: boolean; error?: string }>("gh_install_ytdlp");
 const ghClearCache = callable<[], { ok: boolean; error?: string }>("gh_clear_cache");
+const ghRecentGames = callable<[], RecentGame[]>("gh_recent_games");
+const ghSavedVideos = callable<[string?], Item[]>("gh_saved_videos");
+const ghToggleSavedVideo = callable<[Item, string?], { ok: boolean; saved?: boolean; items?: Item[]; error?: string }>("gh_toggle_saved_video");
 
 const TOPIC_LABELS: Record<string, string> = {
   walkthrough: "Walkthrough",
@@ -141,6 +154,9 @@ export function GameHelpSection() {
   const [achs, setAchs] = useState<Ach[]>([]);
   const [ach, setAch] = useState<string>("");
   const [res, setRes] = useState<Result | null>(null);
+  const [recent, setRecent] = useState<RecentGame[]>([]);
+  const [saved, setSaved] = useState<Item[]>([]);
+  const [showSaved, setShowSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [installBusy, setInstallBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -157,6 +173,16 @@ export function GameHelpSection() {
     }
   };
 
+  const loadLibrary = async () => {
+    try {
+      const [rec, sav] = await Promise.all([ghRecentGames(), ghSavedVideos("")]);
+      setRecent(rec ?? []);
+      setSaved(sav ?? []);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const run = async (t: string, extra = "", refresh = false, detected: RunningGame | null = null) => {
     const target = resolveSearchGame(detected, game);
     if (!target) return;
@@ -166,6 +192,7 @@ export function GameHelpSection() {
     } finally {
       setBusy(false);
       loadCfg();
+      loadLibrary();
     }
   };
 
@@ -182,8 +209,27 @@ export function GameHelpSection() {
     }
   };
 
+  const pickRecentGame = (rg: RecentGame) => {
+    const chosen: RunningGame = { appid: rg.appid || "", name: rg.name };
+    setGame(chosen);
+    setAch("");
+    setShowSaved(false);
+    run(topic, "", false, chosen);
+    if (rg.appid) getLockedAchievements(rg.appid).then(setAchs);
+    else setAchs([]);
+  };
+
+  const toggleSave = async (v: Item) => {
+    const r = await ghToggleSavedVideo(v, game?.name ?? v.game ?? "");
+    if (r.ok) {
+      setSaved(r.items ?? []);
+      toaster.toast({ title: "Game Help", body: r.saved ? "Guide bookmarked" : "Removed bookmark" });
+    }
+  };
+
   useEffect(() => {
     loadCfg();
+    loadLibrary();
     const detected = getRunningGame();
     setGame(detected);
     if (detected) {
@@ -209,12 +255,124 @@ export function GameHelpSection() {
     );
   }
 
+  const savedIds = new Set(saved.map((x) => x.id));
   const mode = res?.provider === "api" ? "YouTube API" : res?.provider === "yt-dlp" ? "No-key (yt-dlp)" : res?.provider ?? "";
   const quotaPct = cfg && cfg.quota_limit > 0 ? Math.min(100, Math.round((cfg.quota_used / cfg.quota_limit) * 100)) : 0;
 
+  const renderVideoCard = (v: Item) => {
+    const dur = fmtDur(v.duration);
+    const isBookmarked = savedIds.has(v.id);
+    return (
+      <div key={v.id}>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => openVideo(v.id)}>
+            <div style={{ display: "flex", gap: 9, alignItems: "center", textAlign: "left", width: "100%" }}>
+              <div style={{ position: "relative", width: 96, height: 54, flexShrink: 0, borderRadius: 6, overflow: "hidden", background: "#0b111b" }}>
+                <img
+                  src={`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`}
+                  alt={v.title}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                {dur && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: 3,
+                      bottom: 3,
+                      background: "rgba(0, 0, 0, 0.82)",
+                      color: "#fff",
+                      fontSize: 9,
+                      fontFamily: "monospace",
+                      fontWeight: 700,
+                      padding: "1px 4px",
+                      borderRadius: 3,
+                    }}
+                  >
+                    {dur}
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 11, lineHeight: 1.3, overflow: "hidden", flex: 1 }}>
+                {v.pinned && (
+                  <span
+                    style={{
+                      display: "inline-block",
+                      background: "rgba(20, 212, 180, 0.18)",
+                      color: "#43ecd0",
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      marginBottom: 2,
+                      marginRight: 4,
+                    }}
+                  >
+                    PINNED
+                  </span>
+                )}
+                {isBookmarked && (
+                  <span
+                    style={{
+                      display: "inline-block",
+                      background: "rgba(255, 176, 32, 0.18)",
+                      color: "#ffc252",
+                      fontSize: 9,
+                      fontWeight: 700,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                      marginBottom: 2,
+                    }}
+                  >
+                    SAVED
+                  </span>
+                )}
+                <div
+                  style={{
+                    fontWeight: 700,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {v.title}
+                </div>
+                <div style={{ opacity: 0.72, fontSize: 10, marginTop: 2 }}>
+                  {[v.channel, v.game && showSaved ? v.game : "", fmtViews(v.views)].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+            </div>
+          </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => toggleSave(v)}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+              {isBookmarked ? <FaBookmark style={{ color: "#ffc252" }} /> : <FaRegBookmark />}
+              {isBookmarked ? "Remove Bookmark" : "Bookmark Guide"}
+            </span>
+          </ButtonItem>
+        </PanelSectionRow>
+      </div>
+    );
+  };
+
   return (
     <PanelSection title="Game Help">
-      {!game ? (
+      {saved.length > 0 && (
+        <PanelSectionRow>
+          <ToggleField label={`Saved Guides (${saved.length})`} checked={showSaved} onChange={setShowSaved} />
+        </PanelSectionRow>
+      )}
+
+      {showSaved ? (
+        saved.length === 0 ? (
+          <PanelSectionRow>
+            <div style={{ fontSize: 11.5, color: "#9eb3cc" }}>No bookmarked guides yet.</div>
+          </PanelSectionRow>
+        ) : (
+          saved.map(renderVideoCard)
+        )
+      ) : !game ? (
         <>
           <PanelSectionRow>
             <div
@@ -231,7 +389,7 @@ export function GameHelpSection() {
               }}
             >
               <FaGamepad style={{ flexShrink: 0, color: "#14d4b4" }} />
-              <span>Launch a game to pull walkthroughs, boss guides, and handheld settings automatically.</span>
+              <span>Launch a game or pick from Recent Games below to browse cached walkthroughs and guides.</span>
             </div>
           </PanelSectionRow>
           <PanelSectionRow>
@@ -241,6 +399,22 @@ export function GameHelpSection() {
               </span>
             </ButtonItem>
           </PanelSectionRow>
+          {recent.length > 0 && (
+            <PanelSectionRow>
+              <DropdownItem
+                label="Recent games"
+                rgOptions={[
+                  { data: "", label: "Browse a recent game…" },
+                  ...recent.map((rg) => ({ data: rg.name, label: rg.name })),
+                ]}
+                selectedOption=""
+                onChange={(o) => {
+                  const hit = recent.find((x) => x.name === o.data);
+                  if (hit) pickRecentGame(hit);
+                }}
+              />
+            </PanelSectionRow>
+          )}
         </>
       ) : (
         <>
@@ -257,6 +431,19 @@ export function GameHelpSection() {
                 .join(" · ")}
             />
           </PanelSectionRow>
+          {recent.length > 1 && (
+            <PanelSectionRow>
+              <DropdownItem
+                label="Switch game"
+                rgOptions={recent.map((rg) => ({ data: rg.name, label: rg.name }))}
+                selectedOption={game.name}
+                onChange={(o) => {
+                  const hit = recent.find((x) => x.name === o.data);
+                  if (hit) pickRecentGame(hit);
+                }}
+              />
+            </PanelSectionRow>
+          )}
           <PanelSectionRow>
             <DropdownItem
               label="Topic"
@@ -337,75 +524,7 @@ export function GameHelpSection() {
             </PanelSectionRow>
           )}
 
-          {(res?.items ?? []).map((v) => {
-            const dur = fmtDur(v.duration);
-            return (
-              <PanelSectionRow key={v.id}>
-                <ButtonItem layout="below" onClick={() => openVideo(v.id)}>
-                  <div style={{ display: "flex", gap: 9, alignItems: "center", textAlign: "left", width: "100%" }}>
-                    <div style={{ position: "relative", width: 96, height: 54, flexShrink: 0, borderRadius: 6, overflow: "hidden", background: "#0b111b" }}>
-                      <img
-                        src={`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`}
-                        alt={v.title}
-                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                      />
-                      {dur && (
-                        <span
-                          style={{
-                            position: "absolute",
-                            right: 3,
-                            bottom: 3,
-                            background: "rgba(0, 0, 0, 0.82)",
-                            color: "#fff",
-                            fontSize: 9,
-                            fontFamily: "monospace",
-                            fontWeight: 700,
-                            padding: "1px 4px",
-                            borderRadius: 3,
-                          }}
-                        >
-                          {dur}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11, lineHeight: 1.3, overflow: "hidden", flex: 1 }}>
-                      {v.pinned && (
-                        <span
-                          style={{
-                            display: "inline-block",
-                            background: "rgba(20, 212, 180, 0.18)",
-                            color: "#43ecd0",
-                            fontSize: 9,
-                            fontWeight: 700,
-                            padding: "1px 5px",
-                            borderRadius: 4,
-                            marginBottom: 2,
-                            marginRight: 4,
-                          }}
-                        >
-                          PINNED
-                        </span>
-                      )}
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          display: "-webkit-box",
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: "vertical",
-                          overflow: "hidden",
-                        }}
-                      >
-                        {v.title}
-                      </div>
-                      <div style={{ opacity: 0.72, fontSize: 10, marginTop: 2 }}>
-                        {[v.channel, fmtViews(v.views)].filter(Boolean).join(" · ")}
-                      </div>
-                    </div>
-                  </div>
-                </ButtonItem>
-              </PanelSectionRow>
-            );
-          })}
+          {(res?.items ?? []).map(renderVideoCard)}
 
           {res && res.items.length > 0 && (
             <PanelSectionRow>
@@ -416,6 +535,13 @@ export function GameHelpSection() {
             <ButtonItem layout="below" disabled={busy} onClick={() => run(ach ? "achievement" : topic, ach, true)}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <FaSync /> Refresh Results
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" onClick={detectAndLoad}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <FaHistory /> Detect Current Game
               </span>
             </ButtonItem>
           </PanelSectionRow>
@@ -499,14 +625,14 @@ export function GameHelpSection() {
                   try {
                     const r = await ghInstallYtdlp();
                     if (!r.ok) setRes({ provider: null, items: [], error: r.error });
-                    else toaster.toast({ title: "Deck Live", body: "Verified yt-dlp installed" });
+                    else toaster.toast({ title: "Deck Live", body: "Verified yt-dlp 2026.12.12 installed" });
                     await loadCfg();
                   } finally {
                     setInstallBusy(false);
                   }
                 }}
               >
-                {installBusy ? "Downloading & verifying…" : "Download pinned yt-dlp (SHA256)"}
+                {installBusy ? "Downloading & verifying…" : "Download yt-dlp 2026.12.12 (SHA256)"}
               </ButtonItem>
             </PanelSectionRow>
           )}

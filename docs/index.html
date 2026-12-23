@@ -32,7 +32,7 @@
     "name": "Deck Live",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "SteamOS, Bazzite, CachyOS, Linux",
-    "softwareVersion": "2.2.0",
+    "softwareVersion": "2.3.0",
     "license": "https://opensource.org/licenses/BSD-3-Clause",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "url": "https://vettv-studios.github.io/deck-live/",
@@ -54,12 +54,12 @@
       <a href="#features">Features</a>
       <a href="#pipeline">Pipeline</a>
       <a href="#devices">Devices</a>
-      <a href="#whats-new">v2.2.0</a>
+      <a href="#whats-new">v2.3.0</a>
       <a href="./privacy/">Privacy</a>
     </nav>
     <div class="header-cta">
       <a class="btn btn-sm" href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn btn-primary btn-sm" href="#install">Install v2.2.0</a>
+      <a class="btn btn-primary btn-sm" href="#install">Install v2.3.0</a>
     </div>
   </div>
 </header>
@@ -68,14 +68,14 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <div class="eyebrow"><span class="eyebrow-dot"></span>v2.2.0 · Free Open-Source Decky Loader Plugin</div>
+        <div class="eyebrow"><span class="eyebrow-dot"></span>v2.3.0 · Free Open-Source Decky Loader Plugin</div>
         <h1>Go live straight from <span class="accent">Game Mode</span>. No desktop switch.</h1>
         <p class="hero-lead">
           Stream SteamOS, Bazzite, and CachyOS gameplay directly to <strong>YouTube</strong>, <strong>Twitch</strong>, <strong>Kick</strong>, <strong>Rumble</strong>, or <strong>Custom RTMP(S)</strong> — or record locally to <code>~/Videos</code> — with hardware VA-API H.264, mic input picker, headphone hot-swap, live mic mute, branded BRB pause slate, and in-overlay <strong>Game Help</strong> guides.
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#install">Install on Handheld ↓</a>
-          <a class="btn" href="https://github.com/VetTV-Studios/deck-live/releases/latest" target="_blank" rel="noopener">Download v2.2.0 ZIP ↗</a>
+          <a class="btn" href="https://github.com/VetTV-Studios/deck-live/releases/latest" target="_blank" rel="noopener">Download v2.3.0 ZIP ↗</a>
           <a class="btn" href="https://www.vettvstudios.com/deck-live" target="_blank" rel="noopener">VetTV Studios Page ↗</a>
         </div>
         <div class="trust-strip">
@@ -303,15 +303,14 @@
   <section class="section" id="whats-new">
     <div class="wrap">
       <div class="release-banner">
-        <span class="section-kicker">Release Highlight · v2.2.0</span>
-        <h2>What's new in Deck Live 2.2.0</h2>
-        <p class="section-lead">Major creator update adding multi-platform RTMP(S), local recording, mic device picking, headphone hot-swap, branded BRB pause slate, and Azure Pipelines CI/CD.</p>
+        <span class="section-kicker">Release Highlight · v2.3.0</span>
+        <h2>What's new in Deck Live 2.3.0</h2>
+        <p class="section-lead">SteamOS parity &amp; telemetry polish — bringing live mic mute to stock SteamOS, smarter Diagnostics preflight, in-game health alerts, and Game Help bookmarks.</p>
         <ul class="release-list">
-          <li><strong>YouTube, Twitch, Kick, Rumble &amp; Custom RTMP(S):</strong> Stream to any validated <code>rtmp://</code> or <code>rtmps://</code> ingest with per-platform CBR caps (Twitch 6000k, Kick 8000k).</li>
-          <li><strong>Local Recording Mode:</strong> Tap <strong>Record Locally</strong> to save hardware VA-API H.264 + AAC gameplay directly to <code>~/Videos/Deck Live/</code> without needing a stream key.</li>
-          <li><strong>Microphone Input Picker &amp; Headphone Hot-Swap:</strong> Pick any real PipeWire/PulseAudio microphone and tap <strong>Reload Audio</strong> mid-stream after plugging in headphones without losing uptime.</li>
-          <li><strong>Branded BRB / Privacy Pause Slate:</strong> Privacy Pause renders a customizable centered <code>STREAM PAUSED — BE RIGHT BACK</code> overlay via <code>textoverlay</code> while keeping RTMP connected.</li>
-          <li><strong>Azure Pipelines CI/CD &amp; Official VetTV Home:</strong> Added <code>azure-pipelines.yml</code> and dedicated hosting at <a href="https://www.vettvstudios.com/deck-live">vettvstudios.com/deck-live</a>.</li>
+          <li><strong>SteamOS (`gst-launch`) Live Mic Mute:</strong> Stock SteamOS users without PyGObject can now mute/unmute their mic mid-stream via per-stream <code>pactl</code> source-output mute without touching game audio or Discord.</li>
+          <li><strong>In-Game Health Toasts:</strong> Toggleable notifications on stream drop, reconnect recovery, and sustained stalls (rate-limited so they never spam).</li>
+          <li><strong>Diagnostics Ingest Preflight &amp; Preset Tips:</strong> Tests RTMP(S) TCP/TLS reachability + RTT (ms) and offers 1-tap recommended preset switching based on encoder throughput.</li>
+          <li><strong>Game Help Bookmarks &amp; Recent Games:</strong> Save favorite guides permanently, browse guides for recently played games from the Home screen, and download verified <code>yt-dlp 2026.12.12</code>.</li>
         </ul>
       </div>
     </div>
@@ -398,7 +397,7 @@
 <footer class="site-footer">
   <div class="wrap footer-inner">
     <div>
-      <strong>Deck Live v2.2.0</strong> · Made by <a href="https://www.vettvstudios.com/deck-live" target="_blank" rel="noopener">VetTV Studios</a> · BSD-3-Clause License
+      <strong>Deck Live v2.3.0</strong> · Made by <a href="https://www.vettvstudios.com/deck-live" target="_blank" rel="noopener">VetTV Studios</a> · BSD-3-Clause License
     </div>
     <div class="footer-links">
       <a href="https://github.com/VetTV-Studios/deck-live" target="_blank" rel="noopener">GitHub</a>

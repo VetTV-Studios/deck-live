@@ -48,6 +48,7 @@ type State = {
   game_vol: number;
   av_offset: number;
   pause_text?: string;
+  alerts_enabled?: boolean;
   has_key: Record<string, boolean>;
   custom_urls: Record<string, string>;
   live: boolean;
@@ -60,6 +61,7 @@ type State = {
   paused?: boolean;
   mode?: string | null;
   live_controls?: boolean;
+  mic_mute_capable?: boolean;
   pause_capable?: boolean;
   slate_capable?: boolean;
 };
@@ -84,9 +86,13 @@ type Status = {
   paused?: boolean;
   mode?: string | null;
   live_controls?: boolean;
+  mic_mute_capable?: boolean;
   pause_capable?: boolean;
   slate_capable?: boolean;
 };
+type StreamAlert = { level: string; title: string; body: string };
+type IngestCheck = { ok: boolean; host: string | null; port: number | null; tls: boolean; rtt_ms: number | null; error?: string };
+type PresetRec = { preset: string; change: boolean; reason: string };
 type Diag = {
   ok: boolean;
   elements: Record<string, boolean>;
@@ -112,12 +118,15 @@ type Diag = {
   media_duration?: number | null;
   wall_seconds?: number | null;
   warnings?: string[];
+  ingest_check?: IngestCheck | null;
+  recommendation?: PresetRec | null;
 };
 type TabId = "stream" | "help" | "setup" | "diag";
 
 const getState = callable<[], State>("get_state");
-const saveSettings = callable<[string, string, boolean, number, number, number, string?, string?], boolean>("save_settings");
+const saveSettings = callable<[string, string, boolean, number, number, number, string?, string?, boolean?], boolean>("save_settings");
 const setPauseText = callable<[string], { ok: boolean; pause_text: string }>("set_pause_text");
+const setAlertsEnabled = callable<[boolean], { ok: boolean; alerts_enabled: boolean }>("set_alerts_enabled");
 const listAudioDevices = callable<[], AudioDevices>("list_audio_devices");
 const setStreamKey = callable<[string, string], boolean>("set_stream_key");
 const clearStreamKey = callable<[string], boolean>("clear_stream_key");
@@ -186,11 +195,15 @@ function Content() {
       if (!s.live) setHealth({});
     });
     const h = addEventListener<[Health]>("stream_health", (x) => setHealth(x));
+    const a = addEventListener<[StreamAlert]>("stream_alert", (ev) => {
+      toaster.toast({ title: ev.title || "Deck Live", body: ev.body });
+    });
     return () => {
       clearInterval(t);
       if (volTimer.current) clearTimeout(volTimer.current);
       removeEventListener("stream_status", l);
       removeEventListener("stream_health", h);
+      removeEventListener("stream_alert", a);
     };
   }, []);
 
@@ -221,6 +234,7 @@ function Content() {
       n.av_offset,
       n.mic_device ?? "",
       n.pause_text ?? "STREAM PAUSED — BE RIGHT BACK",
+      n.alerts_enabled ?? true,
     );
     if (patch.platform) {
       setKeyInput("");
@@ -490,32 +504,31 @@ function Content() {
         )}
 
         {st.live && st.live_controls && (
-          <>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={ctrlBusy} onClick={togglePause}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                  {st.paused ? <FaPlay /> : <FaPause />}
-                  {st.paused
-                    ? "Resume"
-                    : st.slate_capable
-                    ? "Pause (BRB Slate + Mute)"
-                    : st.pause_capable
-                    ? "Pause (Privacy Blackout)"
-                    : "Pause (Mute Audio)"}
-                </span>
-              </ButtonItem>
-            </PanelSectionRow>
-            {st.mic && (
-              <PanelSectionRow>
-                <ButtonItem layout="below" disabled={ctrlBusy} onClick={toggleMicMute}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                    {st.mic_muted ? <FaMicrophone /> : <FaMicrophoneSlash />}
-                    {st.mic_muted ? "Unmute Microphone" : "Mute Microphone"}
-                  </span>
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-          </>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={ctrlBusy} onClick={togglePause}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                {st.paused ? <FaPlay /> : <FaPause />}
+                {st.paused
+                  ? "Resume"
+                  : st.slate_capable
+                  ? "Pause (BRB Slate + Mute)"
+                  : st.pause_capable
+                  ? "Pause (Privacy Blackout)"
+                  : "Pause (Mute Audio)"}
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+
+        {st.live && st.mic && (st.mic_mute_capable || st.live_controls) && (
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={ctrlBusy} onClick={toggleMicMute}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                {st.mic_muted ? <FaMicrophone /> : <FaMicrophoneSlash />}
+                {st.mic_muted ? "Unmute Microphone" : "Mute Microphone"}
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
         )}
 
         {st.live && !st.recording && (
@@ -532,7 +545,9 @@ function Content() {
         {st.live && !st.live_controls && (
           <PanelSectionRow>
             <div style={{ fontSize: 10.5, color: "#8b9cb3", lineHeight: 1.35 }}>
-              Live mic mute &amp; privacy pause require PyGObject (python3-gobject).
+              {st.mic_mute_capable
+                ? "SteamOS pactl mic mute active · privacy pause & telemetry require PyGObject."
+                : "Live mic mute & privacy pause require PyGObject (or pactl for mic mute)."}
             </div>
           </PanelSectionRow>
         )}
@@ -745,6 +760,17 @@ function Content() {
             </PanelSectionRow>
           )}
           <PanelSectionRow>
+            <ToggleField
+              label="In-game stream health alerts"
+              description="Toast alerts on stream drop, reconnect, or sustained stalls"
+              checked={st.alerts_enabled ?? true}
+              onChange={async (v) => {
+                setSt({ ...st, alerts_enabled: v });
+                await setAlertsEnabled(v);
+              }}
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
             <div
               style={{
                 background: "rgba(20, 212, 180, 0.08)",
@@ -765,7 +791,7 @@ function Content() {
       {tab === "diag" && (
         <PanelSection title="Diagnostics">
           <PanelSectionRow>
-            <Field label="Plugin version" description={`Deck Live ${st.version ?? "2.2.0"} · VetTV Studios`} />
+            <Field label="Plugin version" description={`Deck Live ${st.version ?? "2.3.0"} · VetTV Studios`} />
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem
@@ -847,6 +873,28 @@ function Content() {
                   <strong>Audio peak:</strong> {diag.game_peak_db == null ? "no data" : `${diag.game_peak_db} dB`}
                   {diag.game_peak_db != null && diag.game_peak_db < -60 ? " (silent?)" : ""}
                 </div>
+                {diag.ingest_check && (
+                  <div style={{ marginTop: 4, color: diag.ingest_check.ok ? "#6ee7a8" : "#ff7b8a" }}>
+                    <strong>Ingest:</strong>{" "}
+                    {diag.ingest_check.ok
+                      ? `${diag.ingest_check.host}:${diag.ingest_check.port} (${diag.ingest_check.tls ? "RTMPS" : "RTMP"}) · ${diag.ingest_check.rtt_ms} ms`
+                      : `Unreachable (${diag.ingest_check.error || "failed"})`}
+                  </div>
+                )}
+                {diag.recommendation && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      padding: "5px 7px",
+                      borderRadius: 6,
+                      background: diag.recommendation.change ? "rgba(20, 212, 180, 0.14)" : "rgba(255, 255, 255, 0.05)",
+                      color: diag.recommendation.change ? "#43ecd0" : "#c7d3e3",
+                      fontSize: 10.5,
+                    }}
+                  >
+                    <strong>Preset tip:</strong> {diag.recommendation.reason}
+                  </div>
+                )}
                 {diag.file && (
                   <div style={{ marginTop: 4, opacity: 0.8 }}>
                     File: {diag.file} ({Math.round(diag.size / 1024)} KB)
@@ -862,6 +910,22 @@ function Content() {
                   Missing: {Object.keys(diag.elements).filter((k) => !diag.elements[k]).join(", ") || "—"}
                 </div>
               </div>
+            </PanelSectionRow>
+          )}
+          {diag?.recommendation?.change && (
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                disabled={st.live}
+                onClick={async () => {
+                  const nextPreset = diag.recommendation?.preset;
+                  if (!nextPreset) return;
+                  await update({ preset: nextPreset });
+                  toaster.toast({ title: "Deck Live", body: `Preset updated to ${nextPreset}` });
+                }}
+              >
+                Apply Recommended Preset ({diag.recommendation.preset})
+              </ButtonItem>
             </PanelSectionRow>
           )}
           <PanelSectionRow>

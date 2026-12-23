@@ -1,7 +1,7 @@
 {
   "name": "Deck Live",
   "author": "Vet",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "flags": [],
   "api_version": 1,
   "publish": {
@@ -14,7 +14,7 @@
       "game-help",
       "guides"
     ],
-    "description": "Stream Game Mode to YouTube, Twitch, Kick, Rumble, or Custom RTMP(S) — or record locally — with hardware VA-API H.264, mic picker, headphone hot-swap, live mute, BRB pause slate, and Game Help.",
+    "description": "Stream or record Game Mode to YouTube, Twitch, Kick, Rumble & Custom RTMP(S) with hardware VA-API H.264, SteamOS + PyGObject live mic mute, BRB pause slate, ingest preflight, stall alerts, and Game Help bookmarks.",
     "image": "https://raw.githubusercontent.com/VetTV-Studios/deck-live/main/assets/icon.png"
   }
 }

@@ -5,6 +5,7 @@ import re
 import os
 import shlex
 import shutil
+import ssl
 import time
 import urllib.parse
 
@@ -72,7 +73,7 @@ PRESETS = {
 DEFAULT_PAUSE_TEXT = "STREAM PAUSED — BE RIGHT BACK"
 
 DEFAULTS = {"platform": "youtube", "preset": "1080p60", "mic": False, "mic_device": "", "mic_gain": 50,
-            "game_vol": 100, "av_offset": -160, "pause_text": DEFAULT_PAUSE_TEXT,
+            "game_vol": 100, "av_offset": -160, "pause_text": DEFAULT_PAUSE_TEXT, "alerts_enabled": True,
             "keys": {}, "custom_urls": {},
             "gh_api_key": "", "gh_pin_channel": "UCTf3fhasLYzcP4LmSOd6mIw", "gh_enabled": True}
 
@@ -269,6 +270,142 @@ async def _resolve_audio(env, preferred_mic=None):
     return game, src
 
 
+def _parse_source_outputs(raw):
+    """Parse `pactl list source-outputs` into [{id, source, pid, media_name, node_name}]."""
+    outputs = []
+    cur = None
+    for line in (raw or "").splitlines():
+        s = line.strip()
+        if s.startswith("Source Output #"):
+            if cur:
+                outputs.append(cur)
+            cur = {"id": s.split("#", 1)[1].strip(), "source": "", "pid": "", "media_name": "", "node_name": ""}
+        elif cur is not None:
+            if s.startswith("Source:"):
+                cur["source"] = s.split(":", 1)[1].strip()
+            elif s.startswith("application.process.id ="):
+                cur["pid"] = s.split("=", 1)[1].strip().strip('"')
+            elif s.startswith("media.name ="):
+                cur["media_name"] = s.split("=", 1)[1].strip().strip('"')
+            elif s.startswith("node.name ="):
+                cur["node_name"] = s.split("=", 1)[1].strip().strip('"')
+    if cur:
+        outputs.append(cur)
+    return outputs
+
+
+async def _source_index_map(env):
+    """Map PulseAudio/PipeWire source index string -> source name."""
+    out = {}
+    for line in (await _pactl("list short sources", env)).splitlines():
+        cols = line.split("\t")
+        if len(cols) >= 2 and cols[0].strip() and cols[1].strip():
+            out[cols[0].strip()] = cols[1].strip()
+    return out
+
+
+async def _find_mic_source_outputs(env, pid, mic_dev=None):
+    """Return source-output IDs belonging to `pid` that capture a real microphone (never .monitor)."""
+    if not pid:
+        return []
+    pid_s = str(pid)
+    outputs = _parse_source_outputs(await _pactl("list source-outputs", env))
+    if not outputs:
+        return []
+    src_map = await _source_index_map(env)
+    exact, fallback = [], []
+    for item in outputs:
+        if item["pid"] != pid_s:
+            continue
+        sname = src_map.get(item["source"], item["source"])
+        if sname.endswith(".monitor"):
+            continue  # never mute game audio monitor
+        if mic_dev and sname == mic_dev:
+            exact.append(item["id"])
+        else:
+            fallback.append(item["id"])
+    return exact or fallback
+
+
+async def _set_pactl_mic_mute(env, pid, muted, mic_dev=None, retries=1, delay=0.2):
+    """Mute or unmute only Deck Live's mic source-output stream via pactl (for gst-launch mode)."""
+    flag = "1" if muted else "0"
+    for attempt in range(max(1, int(retries))):
+        ids = await _find_mic_source_outputs(env, pid, mic_dev=mic_dev)
+        if ids:
+            for sid in ids:
+                await _pactl(f"set-source-output-mute {shlex.quote(str(sid))} {flag}", env)
+            return True
+        if attempt + 1 < retries:
+            await asyncio.sleep(delay)
+    return False
+
+
+async def _check_ingest_reachability(url, timeout=4.0):
+    """Check TCP (+ TLS for rtmps://) reachability and RTT to an ingest endpoint without sending a key."""
+    if not url:
+        return {"ok": False, "host": None, "port": None, "tls": False, "rtt_ms": None, "error": "No ingest URL configured"}
+    try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        if scheme not in ("rtmp", "rtmps") or not host:
+            return {"ok": False, "host": host, "port": None, "tls": False, "rtt_ms": None, "error": "Invalid ingest URL"}
+        tls = scheme == "rtmps"
+        port = parts.port or (443 if tls else 1935)
+        ctx = None
+        if tls:
+            for ca in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"):
+                if os.path.exists(ca):
+                    ctx = ssl.create_default_context(cafile=ca)
+                    break
+            if ctx is None:
+                ctx = ssl.create_default_context()
+        t0 = time.monotonic()
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=ctx), timeout)
+        rtt_ms = round((time.monotonic() - t0) * 1000)
+        writer.close()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), 1.0)
+        except Exception:
+            pass
+        return {"ok": True, "host": host, "port": port, "tls": tls, "rtt_ms": rtt_ms, "error": ""}
+    except Exception as e:
+        return {"ok": False, "host": locals().get("host"), "port": locals().get("port"),
+                "tls": bool(locals().get("tls")), "rtt_ms": None, "error": _redact(str(e))[:160]}
+
+
+_STEP_DOWN = {
+    "1200p60 (16:10)": "1080p60",
+    "1080p60": "720p60",
+    "1080p30": "720p30",
+    "720p60": "720p30",
+    "720p30": "720p30",
+}
+
+
+def _recommend_preset(preset, frames, expected_frames, max_gap_ms, encoder):
+    """Recommend an optimal preset based on measured diagnostics capture & encoder throughput."""
+    hw = encoder in ("vah264enc", "vaapih264enc")
+    ratio = (frames / expected_frames) if (frames is not None and expected_frames) else None
+    if encoder and not hw and preset in ("1200p60 (16:10)", "1080p60"):
+        rec = "720p30" if (ratio is not None and ratio < 0.85) else "720p60"
+        return {"preset": rec, "change": rec != preset,
+                "reason": f"Software encoder ({encoder}) active — {rec} keeps frame pacing smooth"}
+    if ratio is not None and ratio < 0.9:
+        rec = _STEP_DOWN.get(preset, "720p30")
+        return {"preset": rec, "change": rec != preset,
+                "reason": f"Encoded {round(ratio * 100)}% of target frames — try {rec} for steady FPS"}
+    if max_gap_ms is not None and max_gap_ms > 800 and PRESETS.get(preset, {}).get("fps", 30) >= 60:
+        rec = _STEP_DOWN.get(preset, "720p30")
+        return {"preset": rec, "change": rec != preset,
+                "reason": f"Peak video stall {max_gap_ms} ms — stepping down to {rec} reduces load"}
+    if preset == "720p30" and hw and (ratio is None or ratio >= 0.98) and (max_gap_ms is None or max_gap_ms <= 250):
+        return {"preset": "1080p60", "change": True,
+                "reason": f"Hardware VA-API ({encoder}) has headroom — try 1080p60"}
+    return {"preset": preset, "change": False, "reason": "Current preset is well matched to this device"}
+
+
 async def _has_element(name, env):
     return bool(await _run(f"gst-inspect-1.0 {shlex.quote(name)}", env))
 
@@ -337,7 +474,11 @@ async def _spawn(env, args):
     network = args.get("sink_el") != "filesink"
     if network and not await _secure_gst_available(env):
         raise RuntimeError(NO_SECURE_GST_MSG)
-    pipe, enc = _build_pipeline(**{k: v for k, v in args.items() if k != "_duration"}, shell=False)
+    # In gst-launch mode, mic mute is controlled via pactl source-output mute so it can be toggled
+    # live and unmuted after reconnect; never bake mute=true into the static pipeline.
+    gl_args = {k: v for k, v in args.items() if k != "_duration"}
+    gl_args["mic_muted"] = False
+    pipe, enc = _build_pipeline(**gl_args, shell=False)
     if network:
         proc = await asyncio.create_subprocess_exec(
             SYS_PY, GST_LAUNCH_WORKER, env=env, stdin=asyncio.subprocess.PIPE,
@@ -537,6 +678,9 @@ class Plugin:
     starting = False
     reloading = False
     mic_muted = False
+    mic_enabled = False
+    active_mic_dev = None
+    active_env = None
     paused = False
     recording = False
     recording_file = None
@@ -549,6 +693,7 @@ class Plugin:
     async def get_state(self):
         s = _load()
         live = self._live()
+        has_pactl = bool(shutil.which("pactl"))
         return {
             "version": _plugin_version(),
             "platforms": [
@@ -561,6 +706,7 @@ class Plugin:
             "mic_device": s.get("mic_device", ""), "mic_gain": s["mic_gain"],
             "game_vol": s["game_vol"], "av_offset": s["av_offset"],
             "pause_text": s.get("pause_text") or DEFAULT_PAUSE_TEXT,
+            "alerts_enabled": bool(s.get("alerts_enabled", True)),
             "has_key": {k: bool(v) for k, v in s["keys"].items()},
             "custom_urls": s["custom_urls"],
             "live": live, "reconnecting": self.reconnecting,
@@ -571,12 +717,13 @@ class Plugin:
             "recording_file": self.recording_file if live else None,
             "mode": self.mode if live else None,
             "live_controls": bool(live and self.mode == "worker"),
+            "mic_mute_capable": bool(live and self.mic_enabled and (self.mode == "worker" or has_pactl)),
             "pause_capable": bool(live and self.mode == "worker" and self.pause_capable),
             "slate_capable": bool(live and self.mode == "worker" and self.slate_capable),
         }
 
     async def save_settings(self, platform, preset, mic, mic_gain=50, game_vol=100, av_offset=0,
-                            mic_device=None, pause_text=None):
+                            mic_device=None, pause_text=None, alerts_enabled=None):
         s = _load()
         if platform in ENABLED_PLATFORMS:
             s["platform"] = platform
@@ -590,10 +737,18 @@ class Plugin:
             s["mic_device"] = str(mic_device).strip()
         if pause_text is not None:
             s["pause_text"] = _sanitize_pause_text(pause_text)
+        if alerts_enabled is not None:
+            s["alerts_enabled"] = bool(alerts_enabled)
         _save(s)
         if pause_text is not None and self._live() and self.mode == "worker":
             await self._send_worker_cmd({"cmd": "set_pause_text", "text": s["pause_text"]})
         return True
+
+    async def set_alerts_enabled(self, enabled):
+        s = _load()
+        s["alerts_enabled"] = bool(enabled)
+        _save(s)
+        return {"ok": True, "alerts_enabled": s["alerts_enabled"]}
 
     async def set_pause_text(self, text):
         s = _load()
@@ -767,7 +922,7 @@ class Plugin:
         node = await _find_gamescope_node(env)
         if node is None:
             raise RuntimeError(NO_NODE_MSG)
-        game_dev, mic_dev = await _resolve_audio(env, preferred_mic=mic_device or None)
+        game_dev, mic_dev = await (_resolve_audio(env, preferred_mic=mic_device) if mic_device else _resolve_audio(env))
         decky.logger.info(f"Audio: game={game_dev} mic={mic_dev if s['mic'] else 'off'}")
         proc, mode, enc = await _spawn(env, dict(
             have=ctx["have"], node=node, p=ctx["p"], mic=s["mic"], sink_el=sink_el,
@@ -779,11 +934,18 @@ class Plugin:
         decky.logger.info(f"Started ({mode}, encoder {enc}, preset {s['preset']}) -> {dest_log}")
         self.proc = proc
         self.mode = mode
+        self.mic_enabled = bool(s["mic"])
+        self.active_mic_dev = mic_dev
+        self.active_env = env
         self.health = {"mode": mode}
+        if mode != "worker" and self.mic_muted and self.mic_enabled and getattr(proc, "pid", None):
+            asyncio.get_running_loop().create_task(
+                _set_pactl_mic_mute(env, proc.pid, True, mic_dev=mic_dev, retries=12, delay=0.25))
         return proc, mode
 
     def _status_payload(self, live=None):
         is_live = self._live() if live is None else bool(live)
+        has_pactl = bool(shutil.which("pactl"))
         return {
             "live": is_live,
             "started_at": self.started_at if is_live else None,
@@ -795,12 +957,21 @@ class Plugin:
             "recording_file": self.recording_file if is_live else None,
             "mode": self.mode if is_live else None,
             "live_controls": bool(is_live and self.mode == "worker"),
+            "mic_mute_capable": bool(is_live and self.mic_enabled and (self.mode == "worker" or has_pactl)),
             "pause_capable": bool(is_live and self.mode == "worker" and self.pause_capable),
             "slate_capable": bool(is_live and self.mode == "worker" and self.slate_capable),
         }
 
     async def _emit_status(self):
         await decky.emit("stream_status", self._status_payload())
+
+    async def _emit_alert(self, level, body, title="Deck Live"):
+        try:
+            if not _load().get("alerts_enabled", True):
+                return
+            await decky.emit("stream_alert", {"level": level, "title": title, "body": _redact(body)})
+        except Exception:
+            pass
 
     async def _send_worker_cmd(self, payload):
         proc = self.proc
@@ -820,14 +991,26 @@ class Plugin:
     async def set_mic_mute(self, muted):
         if not self._live():
             return {"ok": False, "error": "Not currently streaming"}
-        if self.mode != "worker":
-            return {"ok": False, "error": "Live mic mute requires PyGObject worker mode"}
-        self.mic_muted = bool(muted)
-        if self.proc is not None:
-            await self._send_worker_cmd({"cmd": "set_mic_mute", "muted": self.mic_muted})
-        decky.logger.info(f"Mic {'muted' if self.mic_muted else 'unmuted'} (live)")
+        target = bool(muted)
+        if self.mode == "worker":
+            self.mic_muted = target
+            if self.proc is not None:
+                await self._send_worker_cmd({"cmd": "set_mic_mute", "muted": self.mic_muted})
+            decky.logger.info(f"Mic {'muted' if self.mic_muted else 'unmuted'} (worker)")
+            await self._emit_status()
+            return {"ok": True, "mic_muted": self.mic_muted, "via": "worker"}
+        # SteamOS / gst-launch fallback: mute only Deck Live's PipeWire/PulseAudio source-output.
+        pid = getattr(self.proc, "pid", None)
+        if not pid or not shutil.which("pactl"):
+            return {"ok": False, "error": "Live mic mute unavailable (requires PyGObject or pactl)"}
+        env = self.active_env if self.active_env is not None else _user_env()
+        ok = await _set_pactl_mic_mute(env, pid, target, mic_dev=self.active_mic_dev, retries=4, delay=0.15)
+        if not ok:
+            return {"ok": False, "error": "Could not locate active microphone stream via pactl"}
+        self.mic_muted = target
+        decky.logger.info(f"Mic {'muted' if self.mic_muted else 'unmuted'} (pactl source-output)")
         await self._emit_status()
-        return {"ok": True, "mic_muted": self.mic_muted}
+        return {"ok": True, "mic_muted": self.mic_muted, "via": "pactl"}
 
     async def set_stream_paused(self, paused):
         if not self._live():
@@ -904,12 +1087,15 @@ class Plugin:
                 if time.time() - outage_start > RECONNECT_GIVE_UP_S:
                     self.last_error = f"Gave up reconnecting after {RECONNECT_GIVE_UP_S // 60} min: {self.last_error}"
                     decky.logger.error(self.last_error)
+                    await self._emit_alert("error", f"Stream ended: could not reconnect after {RECONNECT_GIVE_UP_S // 60} min")
                     break
                 delay = RECONNECT_DELAYS[min(attempts, len(RECONNECT_DELAYS) - 1)]
                 attempts += 1
                 self.reconnecting = attempts
                 self.proc = None
                 decky.logger.warning(f"Stream dropped ({self.last_error}); reconnect #{attempts} in {delay}s")
+                if attempts == 1:
+                    await self._emit_alert("warn", f"Stream dropped — reconnecting in {delay}s…")
                 await self._emit_status()
                 try:
                     await asyncio.wait_for(self.stop_ev.wait(), delay)
@@ -921,6 +1107,7 @@ class Plugin:
                     self.reconnecting = 0
                     self.last_error = ""
                     await self._emit_status()
+                    await self._emit_alert("info", "Stream reconnected!")
                 except Exception as e:
                     proc = None
                     self.last_error = _redact(str(e), ctx["key"])[:300]
@@ -933,6 +1120,9 @@ class Plugin:
             self.reloading = False
             self.started_at = None
             self.mic_muted = False
+            self.mic_enabled = False
+            self.active_mic_dev = None
+            self.active_env = None
             self.paused = False
             self.recording = False
             self.recording_file = None
@@ -952,6 +1142,8 @@ class Plugin:
         """Pump worker output until the process exits. Returns (rc, redacted error message)."""
         errtask = asyncio.ensure_future(proc.stderr.read())
         last_log = 0
+        stall_streak = 0
+        last_stall_alert = 0
         worker_err = ""
         try:
             while True:
@@ -968,6 +1160,15 @@ class Plugin:
                 if "stats" in msg:
                     self.health = {"mode": mode, **msg["stats"]}
                     await decky.emit("stream_health", self.health)
+                    gap = self.health.get("gap_ms") or 0
+                    kbps = self.health.get("kbps")
+                    if gap >= 1000 or (kbps is not None and kbps == 0 and not self.paused):
+                        stall_streak += 1
+                        if stall_streak >= 2 and time.time() - last_stall_alert >= 30:
+                            last_stall_alert = time.time()
+                            await self._emit_alert("warn", f"Sustained stream stall ({gap} ms gap · {kbps or 0} kbps)")
+                    else:
+                        stall_streak = 0
                     if time.time() - last_log >= 10:
                         last_log = time.time()
                         decky.logger.info(f"Health: {json.dumps(self.health)}")
@@ -1008,7 +1209,9 @@ class Plugin:
                "file": None, "size": 0, "error": "", "mode": None,
                "game_source": None, "mic_source": None, "game_peak_db": None,
                "seconds": seconds, "frames": None, "expected_frames": None, "file_duration": None,
-               "max_gap_ms": None, "dropped": None, "duplicated": None, "src_fps": None, "media_duration": None, "wall_seconds": None, "stall": None, "warnings": []}
+               "max_gap_ms": None, "dropped": None, "duplicated": None, "src_fps": None, "media_duration": None,
+               "wall_seconds": None, "stall": None, "warnings": [],
+               "ingest_check": None, "recommendation": None}
         if not shutil.which("gst-launch-1.0"):
             out["error"] = "gst-launch-1.0 not found"
             return out
@@ -1030,7 +1233,11 @@ class Plugin:
             return out
         st = _load()
         p = PRESETS[st["preset"]]
-        game_dev, mic_dev = await _resolve_audio(env, preferred_mic=st.get("mic_device") or None)
+        plat = st["platform"] if st["platform"] in ENABLED_PLATFORMS else ENABLED_PLATFORMS[0]
+        ingest_url = PLATFORMS[plat]["url"] or st.get("custom_urls", {}).get(plat, "")
+        ingest_task = asyncio.ensure_future(_check_ingest_reachability(ingest_url)) if ingest_url else None
+        pref_mic = st.get("mic_device") or ""
+        game_dev, mic_dev = await (_resolve_audio(env, preferred_mic=pref_mic) if pref_mic else _resolve_audio(env))
         out["game_source"] = game_dev or "@DEFAULT_MONITOR@ (unresolved)"
         out["mic_source"] = (mic_dev or "default (unresolved)") if st["mic"] else "off"
         out["av_offset"] = st["av_offset"]
@@ -1114,6 +1321,16 @@ class Plugin:
                      f"({round(100 * out['file_duration'] / ref)}% of realtime)")
         if out["game_peak_db"] is not None and out["game_peak_db"] < -90:
             w.append("Game audio is digital silence; is a game/video playing?")
+        if ingest_task is not None:
+            try:
+                out["ingest_check"] = await ingest_task
+            except Exception as e:
+                out["ingest_check"] = {"ok": False, "host": None, "port": None, "tls": False,
+                                       "rtt_ms": None, "error": _redact(str(e))[:160]}
+            if out["ingest_check"] and not out["ingest_check"].get("ok"):
+                w.append(f"Ingest unreachable ({out['ingest_check'].get('error') or 'network error'})")
+        out["recommendation"] = _recommend_preset(
+            st["preset"], out["frames"], out["expected_frames"], out["max_gap_ms"], out["encoder"])
         out["stall"] = bool(w)
         out["ok"] = out["size"] > 50_000 and (not werr or werr == "EOS timeout")
         if werr == "EOS timeout":
@@ -1168,6 +1385,37 @@ class Plugin:
         try:
             self._gamehelp().clear_cache()
             return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+
+    async def gh_recent_games(self):
+        try:
+            return self._gamehelp().recent_games()
+        except Exception:
+            return []
+
+    async def gh_saved_videos(self, game=""):
+        try:
+            return self._gamehelp().saved_videos(game or None)
+        except Exception:
+            return []
+
+    async def gh_toggle_saved_video(self, item, game=""):
+        try:
+            gh = self._gamehelp()
+            vid = str((item or {}).get("id") or "").strip()
+            if not vid:
+                return {"ok": False, "error": "Missing video id"}
+            if gh.is_saved(vid):
+                gh.unsave_video(vid)
+                saved = False
+            else:
+                gh.save_video(
+                    vid, game, item.get("title", ""), item.get("channel", ""),
+                    item.get("duration"), item.get("views"),
+                )
+                saved = True
+            return {"ok": True, "saved": saved, "items": gh.saved_videos()}
         except Exception as e:
             return {"ok": False, "error": str(e)[:300]}
 
